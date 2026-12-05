@@ -69,6 +69,7 @@ export default function Home() {
             if (res.categories) setCustomCategories(res.categories);
             if (res.brands) setCustomBrands(res.brands);
             if (res.allowRepAddCategory !== undefined) setAllowRepAddCategory(res.allowRepAddCategory);
+            if (res.resolvedRepName) setRepName(res.resolvedRepName);
           }
         })
         .catch((err) => console.warn("Background initial sync failed:", err))
@@ -202,6 +203,7 @@ export default function Home() {
     const res = await syncWithCentralRepo(repName, false);
     setAllAudits(res.audits);
     setStores(res.stores);
+    if (res.resolvedRepName) setRepName(res.resolvedRepName);
     setSyncToast(res.message);
     setTimeout(() => setSyncToast(null), 3000);
   };

@@ -463,6 +463,7 @@ export async function syncCentralDataAsync(
   addedAuditsCount: number;
   addedStoresCount: number;
   allowRepAddCategory: boolean;
+  repAliases: Record<string, string>;
 }> {
   const current = await getCentralDataAsync();
   const isRepCategoryAllowed = Boolean(current.allowRepAddCategory);
@@ -595,6 +596,7 @@ export async function syncCentralDataAsync(
     customBrands: mergedBrands,
     adminPin: current.adminPin,
     allowRepAddCategory: isRepCategoryAllowed,
+    repAliases,
     lastUpdated: new Date().toISOString(),
   };
 
@@ -608,5 +610,6 @@ export async function syncCentralDataAsync(
     addedAuditsCount,
     addedStoresCount,
     allowRepAddCategory: isRepCategoryAllowed,
+    repAliases,
   };
 }

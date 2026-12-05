@@ -76,8 +76,12 @@ export async function GET(req: NextRequest) {
     }
 
     // Sales person ONLY sees their own audits, but gets all stores, categories & brands
-    const myAudits = repName
-      ? allAudits.filter((a) => a.repName.trim().toLowerCase() === repName)
+    const repAliases = centralData.repAliases || {};
+    const resolvedRepName = repName ? repAliases[repName] || "" : "";
+    const effectiveRepKey = (resolvedRepName || repName).trim().toLowerCase();
+
+    const myAudits = effectiveRepKey
+      ? allAudits.filter((a) => a.repName.trim().toLowerCase() === effectiveRepKey)
       : [];
 
     return NextResponse.json({
@@ -90,6 +94,7 @@ export async function GET(req: NextRequest) {
       categories: centralData.customCategories || [],
       brands: centralData.customBrands || [],
       allowRepAddCategory: Boolean(centralData.allowRepAddCategory),
+      resolvedRepName: resolvedRepName || undefined,
     }, { headers: responseHeaders });
   } catch (err: any) {
     return NextResponse.json(
@@ -270,8 +275,12 @@ export async function POST(req: NextRequest) {
     }
 
     // If Sales Person, return ONLY their own audits, but all stores, categories & brands
-    const myAudits = repName
-      ? result.audits.filter((a) => a.repName.trim().toLowerCase() === repName)
+    const repAliases = result.repAliases || {};
+    const resolvedRepName = repName ? repAliases[repName] || "" : "";
+    const effectiveRepKey = (resolvedRepName || repName).trim().toLowerCase();
+
+    const myAudits = effectiveRepKey
+      ? result.audits.filter((a) => a.repName.trim().toLowerCase() === effectiveRepKey)
       : [];
 
     return NextResponse.json({
@@ -287,6 +296,7 @@ export async function POST(req: NextRequest) {
       categories: result.categories,
       brands: result.brands,
       allowRepAddCategory: result.allowRepAddCategory,
+      resolvedRepName: resolvedRepName || undefined,
     });
   } catch (err: any) {
     return NextResponse.json(

@@ -674,6 +674,7 @@ export async function syncWithCentralRepo(
   categories: CustomCategoryEntry[];
   brands: CustomBrandEntry[];
   allowRepAddCategory?: boolean;
+  resolvedRepName?: string;
   message: string;
 }> {
   const localAudits = getAudits();
@@ -713,6 +714,9 @@ export async function syncWithCentralRepo(
               data.allowRepAddCategory ? "true" : "false"
             );
           }
+          if (!isAdmin && data.resolvedRepName) {
+            localStorage.setItem("fieldintel_active_rep_v3", data.resolvedRepName);
+          }
         }
         return {
           success: true,
@@ -721,6 +725,7 @@ export async function syncWithCentralRepo(
           categories: data.categories || [],
           brands: data.brands || [],
           allowRepAddCategory: Boolean(data.allowRepAddCategory),
+          resolvedRepName: !isAdmin ? data.resolvedRepName : undefined,
           message: isAdmin
             ? `Admin: Synced ${data.totalAudits} total audits across all reps!`
             : `Synced your territory audits to Central Repository!`,
