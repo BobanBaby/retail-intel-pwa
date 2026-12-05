@@ -636,8 +636,14 @@ export default function AdminPage() {
     setSyncing(false);
   };
 
-  // Merged Categories & Brands
-  const mergedCategories = buildMergedProductCategories(customCategories, customBrands, audits);
+  // Merged Categories & Brands (pass isAdminView=true so Admin sees rep-added categories for cleanup)
+  const mergedCategories = buildMergedProductCategories(
+    customCategories,
+    customBrands,
+    audits,
+    allowRepAddCategory,
+    true
+  );
 
   // Filter lists for Analytics Tab
   const reps = ["All", ...Array.from(new Set(audits.map((a) => a.repName).filter(Boolean)))];
@@ -1885,11 +1891,19 @@ export default function AdminPage() {
                             <span
                               className={`text-[9px] uppercase font-extrabold px-1.5 py-0.5 rounded-sm ${
                                 isCustom
-                                  ? "bg-purple-100 text-purple-700"
+                                  ? customDetails?.addedByRep === "Admin (Executive)"
+                                    ? "bg-purple-100 text-purple-700"
+                                    : "bg-amber-100 text-amber-800"
                                   : "bg-emerald-100 text-emerald-700"
                               }`}
                             >
-                              {isCustom ? "Network Custom" : "Standard Built-in"}
+                              {isCustom
+                                ? customDetails?.addedByRep === "Admin (Executive)"
+                                  ? "Admin Custom"
+                                  : !allowRepAddCategory
+                                  ? "Rep-Added (Hidden from Reps)"
+                                  : `Rep-Added (${customDetails?.addedByRep || "Rep"})`
+                                : "Standard Built-in"}
                             </span>
                             <h4 className="text-sm font-black text-slate-900 mt-1">{cat.name}</h4>
                           </div>

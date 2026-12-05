@@ -357,7 +357,8 @@ export function buildMergedProductCategories(
   customCategories: CustomCategoryEntry[] = [],
   customBrands: CustomBrandEntry[] = [],
   audits: AuditRecord[] = [],
-  allowRepAddCategory: boolean = false
+  allowRepAddCategory: boolean = false,
+  isAdminView: boolean = false
 ): ProductCategoryConfig[] {
   const catMap = new Map<string, ProductCategoryConfig>();
 
@@ -378,9 +379,15 @@ export function buildMergedProductCategories(
     });
   });
 
-  // 1. Merge custom categories (enrolled by Admin or authorized network)
+  // 1. Merge custom categories
+  // When rep category creation is locked (!allowRepAddCategory), hide rep-added categories from reps
+  // while still showing them in Admin view so Admin can review, migrate, or delete them.
   customCategories.forEach((cc) => {
     if (!cc || !cc.name) return;
+    const isAdminAdded = cc.addedByRep === "Admin (Executive)";
+    if (!allowRepAddCategory && !isAdminView && !isAdminAdded) {
+      return;
+    }
     const key = cc.name.trim().toLowerCase();
     if (!catMap.has(key)) {
       catMap.set(key, {
