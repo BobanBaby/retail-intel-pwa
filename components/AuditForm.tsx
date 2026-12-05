@@ -25,6 +25,7 @@ import {
   AuditRecord,
   CustomBrandEntry,
   CustomCategoryEntry,
+  KERALA_DISTRICTS,
   PRODUCT_CATEGORIES,
   ProductCategoryConfig,
   ShelfPosition,
@@ -144,11 +145,58 @@ export default function AuditForm({
   const [showNewStoreModal, setShowNewStoreModal] = useState(false);
   const [newStoreName, setNewStoreName] = useState("");
   const [newStoreType, setNewStoreType] = useState<StoreType>("Salon / Parlour");
-  const [newStoreDistrict, setNewStoreDistrict] = useState("");
-  const [newStoreState, setNewStoreState] = useState("");
+  const [newStoreDistrict, setNewStoreDistrict] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("fieldintel_last_district") || "Ernakulam";
+    }
+    return "Ernakulam";
+  });
+  const [newStoreState, setNewStoreState] = useState("Kerala");
   const [newStoreArea, setNewStoreArea] = useState("");
   const [newStoreOwner, setNewStoreOwner] = useState("");
   const [newStorePhone, setNewStorePhone] = useState("");
+  const [newStoreGps, setNewStoreGps] = useState<{ lat: number; lng: number } | null>(null);
+  const submitModeRef = useRef<"normal" | "another_sku">("normal");
+  const formTopRef = useRef<HTMLDivElement>(null);
+  const [submittedMessage, setSubmittedMessage] = useState<string>("Ready to sync or record next competitor.");
+
+  // Silent GPS capture when opening Add New Shop modal so "Near Me" works automatically
+  useEffect(() => {
+    if (!showNewStoreModal || typeof navigator === "undefined" || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setNewStoreGps({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      },
+      () => {},
+      { timeout: 4000, maximumAge: 60000 }
+    );
+  }, [showNewStoreModal]);
+
+  // Fuzzy duplicate shop detection as rep types shop name or phone
+  const potentialDuplicateStores = useMemo(() => {
+    const cleanName = newStoreName
+      .trim()
+      .toLowerCase()
+      .replace(/\b(store|stores|shop|supermarket|super\s*market|mart|pharmacy|medicals|salon|parlour|beauty|centre|center)\b/g, "")
+      .replace(/[^a-z0-9]/g, "");
+    const cleanPhone = newStorePhone.replace(/\D/g, "");
+    if (cleanName.length < 3 && cleanPhone.length < 6) return [];
+
+    return stores
+      .filter((s) => {
+        const sPhone = (s.phone || "").replace(/\D/g, "");
+        if (cleanPhone.length >= 6 && sPhone && sPhone.includes(cleanPhone)) return true;
+        if (cleanName.length >= 3) {
+          const sClean = s.name
+            .toLowerCase()
+            .replace(/\b(store|stores|shop|supermarket|super\s*market|mart|pharmacy|medicals|salon|parlour|beauty|centre|center)\b/g, "")
+            .replace(/[^a-z0-9]/g, "");
+          if (sClean && (sClean.includes(cleanName) || cleanName.includes(sClean))) return true;
+        }
+        return false;
+      })
+      .slice(0, 3);
+  }, [newStoreName, newStorePhone, stores]);
 
   // Search & Filter State for Shops
   const [showStoreSearchModal, setShowStoreSearchModal] = useState(false);
@@ -624,26 +672,31 @@ export default function AuditForm({
   const handleCreateStore = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStoreName.trim()) return;
+    const chosenDistrict = newStoreDistrict.trim() || "Ernakulam";
     const newStore: Store = {
       id: "str-" + Date.now().toString(36),
       name: newStoreName.trim(),
       ownerName: newStoreOwner.trim() || undefined,
       phone: newStorePhone.trim() || undefined,
       type: newStoreType,
-      state: newStoreState.trim() || "State",
-      district: newStoreDistrict.trim() || "District",
+      state: newStoreState.trim() || "Kerala",
+      district: chosenDistrict,
       area: newStoreArea.trim() || "Area",
+      gpsLat: newStoreGps?.lat,
+      gpsLng: newStoreGps?.lng,
       addedByRep: repName || "Field Rep",
       createdAt: new Date().toISOString(),
     };
+    if (typeof window !== "undefined") {
+      localStorage.setItem("fieldintel_last_district", chosenDistrict);
+    }
     onAddStore(newStore);
     selectStore(newStore.id);
     setShowNewStoreModal(false);
     setShowStoreSearchModal(false);
     setNewStoreName("");
     setNewStoreArea("");
-    setNewStoreDistrict("");
-    setNewStoreState("");
+    setNewStoreState("Kerala");
     setNewStoreOwner("");
     setNewStorePhone("");
     setStoreSearchQuery("");
@@ -730,10 +783,28 @@ export default function AuditForm({
     // Persist this store as the rep's last visited shop
     selectStore(currentStore.id);
 
+    const isAnotherSku = submitModeRef.current === "another_sku";
+    submitModeRef.current = "normal";
+
+    setSubmittedMessage(
+      isAnotherSku
+        ? `Saved! Ready for next SKU at ${currentStore.name}`
+        : "Ready to sync or record next competitor."
+    );
     setSubmittedSuccess(true);
     setPhotoData(null);
     setSelectedTags([]);
     setNotes("");
+
+    if (isAnotherSku) {
+      setMrp("");
+      setCustomCostInput("");
+      setIsDiscounted(false);
+      setCustomDiscountPrice("");
+      setTimeout(() => {
+        formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
+    }
 
     setTimeout(() => {
       setSubmittedSuccess(false);
@@ -741,14 +812,14 @@ export default function AuditForm({
   };
 
   return (
-    <div className="pb-24 max-w-xl mx-auto px-4 pt-3">
+    <div ref={formTopRef} className="pb-24 max-w-xl mx-auto px-4 pt-3">
       {/* Success Notification Banner */}
       {submittedSuccess && (
         <div className="fixed top-14 left-4 right-4 z-50 max-w-sm mx-auto bg-emerald-600 text-white p-3.5 rounded-xl shadow-xl flex items-center space-x-3 animate-bounce">
           <CheckCircle2 className="w-6 h-6 text-emerald-200 shrink-0" />
           <div className="text-xs">
             <p className="font-bold">Audit Saved Locally!</p>
-            <p className="text-emerald-100">Ready to sync or record next competitor.</p>
+            <p className="text-emerald-100">{submittedMessage}</p>
           </div>
         </div>
       )}
@@ -1509,29 +1580,50 @@ export default function AuditForm({
           />
         </div>
 
-        {/* SUBMIT BUTTON */}
-        <button
-          type="submit"
-          disabled={stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid}
-          className={`w-full font-bold text-sm py-3.5 px-4 rounded-2xl shadow-md transition flex items-center justify-center space-x-2 ${
-            stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid
-              ? "bg-slate-300 text-slate-500 cursor-not-allowed"
-              : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white active:scale-[0.99]"
-          }`}
-        >
-          <span>
-            {stores.length === 0
-              ? "Please Register Shop First"
-              : isCostExceedingMrp
-              ? "Wholesale Cost Exceeds MRP"
-              : isDiscountInvalid
-              ? "Selling Price Exceeds MRP"
-              : mrpNum <= 0
-              ? "Enter Printed MRP"
-              : "Save Competitor Audit"}
-          </span>
-          <ChevronRight className="w-4 h-4" />
-        </button>
+        {/* SUBMIT BUTTONS */}
+        <div className="space-y-2">
+          <button
+            type="submit"
+            onClick={() => {
+              submitModeRef.current = "another_sku";
+            }}
+            disabled={stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid}
+            className={`w-full font-bold text-xs sm:text-sm py-3 px-4 rounded-2xl border transition flex items-center justify-center space-x-2 ${
+              stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid
+                ? "bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed"
+                : "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-800 active:scale-[0.99]"
+            }`}
+          >
+            <Plus className="w-4 h-4" />
+            <span>Save &amp; Audit Another SKU (Same Shop)</span>
+          </button>
+
+          <button
+            type="submit"
+            onClick={() => {
+              submitModeRef.current = "normal";
+            }}
+            disabled={stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid}
+            className={`w-full font-bold text-sm py-3.5 px-4 rounded-2xl shadow-md transition flex items-center justify-center space-x-2 ${
+              stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid
+                ? "bg-slate-300 text-slate-500 cursor-not-allowed"
+                : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white active:scale-[0.99]"
+            }`}
+          >
+            <span>
+              {stores.length === 0
+                ? "Please Register Shop First"
+                : isCostExceedingMrp
+                ? "Wholesale Cost Exceeds MRP"
+                : isDiscountInvalid
+                ? "Selling Price Exceeds MRP"
+                : mrpNum <= 0
+                ? "Enter Printed MRP"
+                : "Save Competitor Audit"}
+            </span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
       </form>
 
       {/* MODAL: SEARCH & SELECT SHOP (Fast Auto-Complete & District Filters) */}
@@ -2015,6 +2107,43 @@ export default function AuditForm({
                 />
               </div>
 
+              {/* Fuzzy Duplicate Shop Warning */}
+              {potentialDuplicateStores.length > 0 && (
+                <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 space-y-1.5">
+                  <div className="flex items-center space-x-1.5 text-[11px] font-bold text-amber-900">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>Possible Existing Shop Found — Tap to Select Instead:</span>
+                  </div>
+                  <div className="space-y-1">
+                    {potentialDuplicateStores.map((dup) => (
+                      <button
+                        key={dup.id}
+                        type="button"
+                        onClick={() => {
+                          selectStore(dup.id);
+                          setShowNewStoreModal(false);
+                          setShowStoreSearchModal(false);
+                          setNewStoreName("");
+                        }}
+                        className="w-full text-left bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between transition"
+                      >
+                        <div className="min-w-0 pr-2">
+                          <span className="text-xs font-bold text-slate-900 block truncate">
+                            {dup.name}
+                          </span>
+                          <span className="text-[10px] text-slate-500 block truncate">
+                            {dup.district} &bull; {dup.area}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-bold text-blue-600 shrink-0">
+                          Use This &rarr;
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">
@@ -2062,16 +2191,21 @@ export default function AuditForm({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                    District *
+                    District (Kerala) *
                   </label>
-                  <input
-                    type="text"
+                  <select
                     required
                     value={newStoreDistrict}
                     onChange={(e) => setNewStoreDistrict(e.target.value)}
-                    placeholder="e.g. Ernakulam, Kozhikode"
-                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
-                  />
+                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-medium"
+                  >
+                    {KERALA_DISTRICTS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                    <option value="Other">Other / Outside Kerala</option>
+                  </select>
                 </div>
                 <div>
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">
@@ -2081,7 +2215,7 @@ export default function AuditForm({
                     type="text"
                     value={newStoreState}
                     onChange={(e) => setNewStoreState(e.target.value)}
-                    placeholder="e.g. Kerala"
+                    placeholder="Kerala"
                     className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
                   />
                 </div>

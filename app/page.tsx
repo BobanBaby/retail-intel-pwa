@@ -8,6 +8,7 @@ import ShopsDirectory from "@/components/ShopsDirectory";
 import AuditList from "@/components/AuditList";
 import AnalyticsDashboard from "@/components/AnalyticsDashboard";
 import ExportDataView from "@/components/ExportDataView";
+import PwaInstallBanner from "@/components/PwaInstallBanner";
 import { AuditRecord, Store, CustomBrandEntry, CustomCategoryEntry } from "@/lib/types";
 import {
   deleteAudit,
@@ -305,6 +306,9 @@ export default function Home() {
       <div className="bg-blue-50/80 border-b border-blue-100 px-4 py-1.5 text-center text-[11px] text-blue-700 font-medium">
         Sales Rep: <strong className="font-bold">{repName}</strong> &bull; Clean Territory View
       </div>
+
+      {/* PWA Install Prompt */}
+      <PwaInstallBanner />
 
       {/* Main View Area */}
       <main className="flex-1">

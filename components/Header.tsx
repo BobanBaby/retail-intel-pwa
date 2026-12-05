@@ -103,16 +103,30 @@ export default function Header({
             )}
           </div>
 
-          {/* Sync Button */}
+          {/* Pending Sync Badge (1-Tap Sync / Offline Queue) */}
           {unsyncedCount > 0 && (
             <button
               onClick={handleSync}
-              disabled={syncing}
-              className="flex items-center space-x-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-xs px-2.5 py-1 rounded-full transition shadow-sm animate-pulse"
-              title="Sync pending audits"
+              disabled={syncing || !isOnline}
+              className={`flex items-center space-x-1 font-bold text-[11px] px-2.5 py-1 rounded-full transition shadow-sm ${
+                !isOnline
+                  ? "bg-amber-900/80 border border-amber-500/60 text-amber-200 cursor-not-allowed"
+                  : "bg-amber-400 hover:bg-amber-300 text-slate-950 animate-pulse"
+              }`}
+              title={
+                !isOnline
+                  ? `${unsyncedCount} audit(s) saved offline — will auto-sync when network returns`
+                  : `Tap to sync ${unsyncedCount} pending audit(s) to Central Server`
+              }
             >
               <RefreshCw className={`w-3 h-3 ${syncing ? "animate-spin" : ""}`} />
-              <span>{syncing ? "Syncing..." : `${unsyncedCount} Sync`}</span>
+              <span>
+                {syncing
+                  ? "Syncing..."
+                  : !isOnline
+                  ? `${unsyncedCount} Queued`
+                  : `${unsyncedCount} Pending Sync`}
+              </span>
             </button>
           )}
         </div>

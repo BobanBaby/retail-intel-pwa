@@ -934,3 +934,62 @@ export const PRODUCT_CATEGORIES: ProductCategoryConfig[] = [
     brands: [],
   },
 ];
+
+export const KERALA_DISTRICTS = [
+  "Thiruvananthapuram",
+  "Kollam",
+  "Pathanamthitta",
+  "Alappuzha",
+  "Kottayam",
+  "Idukki",
+  "Ernakulam",
+  "Thrissur",
+  "Palakkad",
+  "Malappuram",
+  "Kozhikode",
+  "Wayanad",
+  "Kannur",
+  "Kasaragod",
+] as const;
+
+const KERALA_DISTRICT_ALIASES: Record<string, string> = {
+  trivandrum: "Thiruvananthapuram",
+  tvm: "Thiruvananthapuram",
+  thiruvananthapuram: "Thiruvananthapuram",
+  quilon: "Kollam",
+  kollam: "Kollam",
+  pathanamthitta: "Pathanamthitta",
+  alleppey: "Alappuzha",
+  alappuzha: "Alappuzha",
+  kottayam: "Kottayam",
+  idukki: "Idukki",
+  ernakulam: "Ernakulam",
+  kochi: "Ernakulam",
+  cochin: "Ernakulam",
+  ekm: "Ernakulam",
+  thrissur: "Thrissur",
+  trichur: "Thrissur",
+  tcr: "Thrissur",
+  palakkad: "Palakkad",
+  palghat: "Palakkad",
+  pkd: "Palakkad",
+  malappuram: "Malappuram",
+  mpm: "Malappuram",
+  kozhikode: "Kozhikode",
+  calicut: "Kozhikode",
+  clt: "Kozhikode",
+  wayanad: "Wayanad",
+  kannur: "Kannur",
+  cannanore: "Kannur",
+  knr: "Kannur",
+  kasaragod: "Kasaragod",
+  kasargod: "Kasaragod",
+  kgd: "Kasaragod",
+};
+
+export function normalizeKeralaDistrict(raw?: string): string {
+  if (!raw) return "";
+  const clean = raw.trim();
+  const alias = KERALA_DISTRICT_ALIASES[clean.toLowerCase()];
+  return alias || clean;
+}

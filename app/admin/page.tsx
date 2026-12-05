@@ -46,6 +46,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Camera,
+  Copy,
 } from "lucide-react";
 import {
   AuditRecord,
@@ -55,6 +56,8 @@ import {
   UnitType,
   StoreType,
   PRODUCT_CATEGORIES,
+  KERALA_DISTRICTS,
+  normalizeKeralaDistrict,
 } from "@/lib/types";
 import {
   exportAuditsToCSV,
@@ -192,7 +195,8 @@ export default function AdminPage() {
   const [isAddStoreModalOpen, setIsAddStoreModalOpen] = useState(false);
   const [newStoreName, setNewStoreName] = useState("");
   const [newStoreArea, setNewStoreArea] = useState("");
-  const [newStoreDistrict, setNewStoreDistrict] = useState("");
+  const [newStoreDistrict, setNewStoreDistrict] = useState("Ernakulam");
+  const [copiedDailySummary, setCopiedDailySummary] = useState(false);
   const [newStoreType, setNewStoreType] = useState<StoreType>("Cosmetic Specialist");
   const [newStoreOwner, setNewStoreOwner] = useState("");
   const [newStorePhone, setNewStorePhone] = useState("");
@@ -720,18 +724,23 @@ export default function AdminPage() {
     }))
     .sort((a, b) => b.auditsCount - a.auditsCount);
 
-  // District Penetration Table
+  // District Penetration Table (Seeded with all 14 Kerala Districts)
   const districtStatsMap: Record<
     string,
-    { auditsCount: number; storesCount: number; avgMarginSum: number; marginCount: number }
+    { auditsCount: number; storesSet: Set<string>; avgMarginSum: number; marginCount: number }
   > = {};
 
+  KERALA_DISTRICTS.forEach((kd) => {
+    districtStatsMap[kd] = { auditsCount: 0, storesSet: new Set(), avgMarginSum: 0, marginCount: 0 };
+  });
+
   audits.forEach((a) => {
-    const d = a.district || "Unassigned";
+    const d = normalizeKeralaDistrict(a.district) || "Unassigned";
     if (!districtStatsMap[d]) {
-      districtStatsMap[d] = { auditsCount: 0, storesCount: 0, avgMarginSum: 0, marginCount: 0 };
+      districtStatsMap[d] = { auditsCount: 0, storesSet: new Set(), avgMarginSum: 0, marginCount: 0 };
     }
     districtStatsMap[d].auditsCount += 1;
+    if (a.storeId) districtStatsMap[d].storesSet.add(a.storeId);
     if (a.retailerMarginPct > 0) {
       districtStatsMap[d].avgMarginSum += a.retailerMarginPct;
       districtStatsMap[d].marginCount += 1;
@@ -739,20 +748,86 @@ export default function AdminPage() {
   });
 
   stores.forEach((s) => {
-    const d = s.district || "Unassigned";
-    if (districtStatsMap[d]) {
-      districtStatsMap[d].storesCount += 1;
+    const d = normalizeKeralaDistrict(s.district) || "Unassigned";
+    if (!districtStatsMap[d]) {
+      districtStatsMap[d] = { auditsCount: 0, storesSet: new Set(), avgMarginSum: 0, marginCount: 0 };
     }
+    districtStatsMap[d].storesSet.add(s.id);
   });
 
   const districtTable = Object.entries(districtStatsMap)
     .map(([district, data]) => ({
       district,
       auditsCount: data.auditsCount,
-      storesCount: data.storesCount || 1,
+      storesCount: data.storesSet.size,
       avgMargin: data.marginCount > 0 ? (data.avgMarginSum / data.marginCount).toFixed(1) : "—",
     }))
-    .sort((a, b) => b.auditsCount - a.auditsCount);
+    .sort((a, b) => {
+      if (b.auditsCount !== a.auditsCount) return b.auditsCount - a.auditsCount;
+      if (b.storesCount !== a.storesCount) return b.storesCount - a.storesCount;
+      return a.district.localeCompare(b.district);
+    });
+
+  const keralaCoveredCount = KERALA_DISTRICTS.filter(
+    (kd) => (districtStatsMap[kd]?.auditsCount || 0) > 0
+  ).length;
+
+  const handleCopyDailySummary = async () => {
+    const todayStr = new Date().toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+    const todayIsoPrefix = new Date().toISOString().slice(0, 10);
+    const todayAudits = audits.filter((a) => a.createdAt?.startsWith(todayIsoPrefix));
+    const scopeAudits = todayAudits.length > 0 ? todayAudits : audits;
+    const scopeLabel = todayAudits.length > 0 ? `Today (${todayStr})` : `Overall (${todayStr})`;
+
+    const activeReps = new Set(scopeAudits.map((a) => a.repName).filter(Boolean));
+    const uniqueShops = new Set(scopeAudits.map((a) => a.storeId || a.storeName).filter(Boolean));
+    const marginItems = scopeAudits.filter((a) => a.retailerMarginPct > 0);
+    const avgMarginVal =
+      marginItems.length > 0
+        ? (marginItems.reduce((s, a) => s + a.retailerMarginPct, 0) / marginItems.length).toFixed(1)
+        : "—";
+
+    const topDistricts = districtTable
+      .filter((d) => d.auditsCount > 0)
+      .slice(0, 3)
+      .map((d) => `${d.district} (${d.auditsCount})`)
+      .join(", ");
+
+    const catCounts: Record<string, number> = {};
+    scopeAudits.forEach((a) => {
+      if (a.category) catCounts[a.category] = (catCounts[a.category] || 0) + 1;
+    });
+    const topCats = Object.entries(catCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([c, n]) => `${c} (${n})`)
+      .join(", ");
+
+    const summary = [
+      `*FieldIntel Kerala — Retail Audit Summary*`,
+      `📅 Period: ${scopeLabel}`,
+      `📊 Audits Logged: *${scopeAudits.length}* (${uniqueShops.size} shops)`,
+      `👥 Active Reps: *${activeReps.size}*`,
+      `🗺️ Kerala Districts Covered: *${keralaCoveredCount} / 14*`,
+      `💰 Avg Competitor Margin: *${avgMarginVal}%*`,
+      topDistricts ? `📍 Top Districts: ${topDistricts}` : "",
+      topCats ? `📦 Top Categories: ${topCats}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedDailySummary(true);
+      setTimeout(() => setCopiedDailySummary(false), 2500);
+    } catch {
+      alert(summary);
+    }
+  };
 
   // Flattened brands for Master Catalog view
   const allCatalogBrands: Array<{
@@ -960,6 +1035,20 @@ export default function AdminPage() {
             >
               <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
               <span>{syncing ? "Syncing..." : "Sync Central"}</span>
+            </button>
+            <button
+              onClick={handleCopyDailySummary}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-xs transition flex items-center space-x-1.5"
+              title="Copy formatted daily beat summary for WhatsApp"
+            >
+              {copiedDailySummary ? (
+                <Check className="w-3.5 h-3.5 text-emerald-300" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden md:inline">
+                {copiedDailySummary ? "Copied!" : "Copy Summary"}
+              </span>
             </button>
             <button
               onClick={handleExportCSV}
@@ -1234,8 +1323,8 @@ export default function AdminPage() {
                       District &amp; Territory Penetration
                     </h2>
                   </div>
-                  <span className="text-xs text-slate-500 font-medium">
-                    {districtTable.length} Districts
+                  <span className="text-[11px] bg-emerald-100 text-emerald-800 font-bold px-2.5 py-0.5 rounded-full">
+                    {keralaCoveredCount} / 14 Kerala Districts Covered
                   </span>
                 </div>
 
@@ -1258,7 +1347,14 @@ export default function AdminPage() {
                             selectedDistrict === dist.district ? "bg-emerald-50 font-bold" : ""
                           }`}
                         >
-                          <td className="py-2.5 font-bold text-slate-800">{dist.district}</td>
+                          <td className="py-2.5 font-bold text-slate-800 flex items-center space-x-1.5">
+                            <span>{dist.district}</span>
+                            {dist.auditsCount === 0 && (
+                              <span className="text-[9px] bg-slate-100 text-slate-400 font-semibold px-1.5 py-0.5 rounded">
+                                Uncovered
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2.5 text-center font-black text-slate-900">
                             {dist.auditsCount}
                           </td>
@@ -2565,16 +2661,21 @@ export default function AdminPage() {
 
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1">
-                    District *
+                    District (Kerala) *
                   </label>
-                  <input
-                    type="text"
+                  <select
                     required
                     value={newStoreDistrict}
                     onChange={(e) => setNewStoreDistrict(e.target.value)}
-                    placeholder="e.g. Ernakulam, Kozhikode"
                     className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-medium"
-                  />
+                  >
+                    {KERALA_DISTRICTS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                    <option value="Other">Other / Outside Kerala</option>
+                  </select>
                 </div>
               </div>
 
