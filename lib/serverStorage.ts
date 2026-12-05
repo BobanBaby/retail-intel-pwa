@@ -1,4 +1,10 @@
-import { AuditRecord, Store, CustomBrandEntry, CustomCategoryEntry } from "./types";
+import {
+  AuditRecord,
+  Store,
+  CustomBrandEntry,
+  CustomCategoryEntry,
+  normalizeKeralaDistrict,
+} from "./types";
 import { INITIAL_AUDITS, INITIAL_STORES } from "./seedData";
 import fs from "fs";
 import path from "path";
@@ -15,6 +21,7 @@ export interface CentralData {
   adminPin?: string;
   allowRepAddCategory?: boolean;
   repAliases?: Record<string, string>;
+  districtAliases?: Record<string, string>;
   lastUpdated: string;
 }
 
@@ -378,10 +385,22 @@ export async function mergeDistrictAsync(
     return a;
   });
 
+  // Persist district alias so stale rep devices cannot revert merged districts on future syncs
+  const nextDistrictAliases: Record<string, string> = { ...(data.districtAliases || {}) };
+  if (srcKey !== cleanTarget.toLowerCase()) {
+    nextDistrictAliases[srcKey] = cleanTarget;
+  }
+  Object.keys(nextDistrictAliases).forEach((k) => {
+    if (nextDistrictAliases[k].trim().toLowerCase() === srcKey) {
+      nextDistrictAliases[k] = cleanTarget;
+    }
+  });
+
   const updated: CentralData = {
     ...data,
     stores: updatedStores,
     audits: updatedAudits,
+    districtAliases: nextDistrictAliases,
     lastUpdated: new Date().toISOString(),
   };
   await saveCentralDataAsync(updated);
@@ -509,33 +528,59 @@ export async function syncCentralDataAsync(
     return repAliases[name.trim().toLowerCase()] || name;
   };
 
-  // 1. Merge Stores
+  const districtAliases = current.districtAliases || {};
+  const resolveDistrictAlias = (raw?: string) => {
+    if (!raw) return raw;
+    const key = raw.trim().toLowerCase();
+    return districtAliases[key] || normalizeKeralaDistrict(raw) || raw;
+  };
+
+  // 1. Merge Stores (preserve Admin-cleaned district/state/addedByRep on existing stores)
   const storeMap = new Map<string, Store>();
   current.stores.forEach((s) => storeMap.set(s.id, s));
   let addedStoresCount = 0;
   incomingStores.forEach((s) => {
-    if (!storeMap.has(s.id)) {
+    const existing = storeMap.get(s.id);
+    if (!existing) {
       addedStoresCount++;
+      storeMap.set(s.id, {
+        ...s,
+        district: resolveDistrictAlias(s.district) || s.district,
+        addedByRep: resolveRepAlias(s.addedByRep) || s.addedByRep,
+      });
+    } else {
+      storeMap.set(s.id, {
+        ...s,
+        district: resolveDistrictAlias(existing.district || s.district) || existing.district,
+        state: existing.state || s.state,
+        addedByRep: resolveRepAlias(existing.addedByRep || s.addedByRep) || existing.addedByRep,
+      });
     }
-    storeMap.set(s.id, {
-      ...s,
-      addedByRep: resolveRepAlias(s.addedByRep) || s.addedByRep,
-    });
   });
 
-  // 2. Merge Audits
+  // 2. Merge Audits (preserve Admin-cleaned category/district/repName on existing audits)
   const auditMap = new Map<string, AuditRecord>();
   current.audits.forEach((a) => auditMap.set(a.id, a));
   let addedAuditsCount = 0;
   incomingAudits.forEach((a) => {
-    if (!auditMap.has(a.id)) {
+    const existing = auditMap.get(a.id);
+    if (!existing) {
       addedAuditsCount++;
+      auditMap.set(a.id, {
+        ...a,
+        district: resolveDistrictAlias(a.district) || a.district,
+        repName: resolveRepAlias(a.repName) || a.repName,
+        synced: true,
+      });
+    } else {
+      auditMap.set(a.id, {
+        ...a,
+        category: existing.category || a.category,
+        district: resolveDistrictAlias(existing.district || a.district) || existing.district,
+        repName: resolveRepAlias(existing.repName || a.repName) || existing.repName,
+        synced: true,
+      });
     }
-    auditMap.set(a.id, {
-      ...a,
-      repName: resolveRepAlias(a.repName) || a.repName,
-      synced: true,
-    });
   });
 
   // 3. Merge Custom Categories (Only allowed if admin or category creation is unlocked for reps)
@@ -632,6 +677,7 @@ export async function syncCentralDataAsync(
     adminPin: current.adminPin,
     allowRepAddCategory: isRepCategoryAllowed,
     repAliases,
+    districtAliases,
     lastUpdated: new Date().toISOString(),
   };
 
