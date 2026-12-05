@@ -1,0 +1,144 @@
+import { NextRequest, NextResponse } from "next/server";
+import { KERALA_DISTRICTS, normalizeKeralaDistrict } from "@/lib/types";
+
+const STORE_TYPES = [
+  "Salon / Parlour",
+  "Cosmetic Specialist",
+  "Chemist / Pharmacy",
+  "Supermarket / Modern Trade",
+  "Kirana / General Store",
+  "Wholesale / Distributor",
+] as const;
+
+const UNITS = ["ml", "gm", "pcs / sachet", "kg", "litres"] as const;
+
+function extractMimeAndBase64(dataUrl: string): { mimeType: string; data: string } {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (match) {
+    return { mimeType: match[1], data: match[2] };
+  }
+  return { mimeType: "image/jpeg", data: dataUrl };
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          success: false,
+          needsApiKey: true,
+          error:
+            "GEMINI_API_KEY is not configured. Add GEMINI_API_KEY=... to .env.local (for local testing) or Vercel Environment Variables.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const body = await req.json();
+    const { mode, imageBase64, categories = [] } = body as {
+      mode?: "store" | "sku";
+      imageBase64?: string;
+      categories?: string[];
+    };
+
+    if (!imageBase64 || (mode !== "store" && mode !== "sku")) {
+      return NextResponse.json(
+        { success: false, error: "Valid mode ('store' or 'sku') and imageBase64 are required." },
+        { status: 400 }
+      );
+    }
+
+    const { mimeType, data } = extractMimeAndBase64(imageBase64);
+
+    const prompt =
+      mode === "store"
+        ? `You are reading a photo of a retail shop signboard, visiting card, or store bill in Kerala, India.
+Extract the shop details as JSON with these exact keys:
+{
+  "name": string (shop / store name, empty string if unclear),
+  "ownerName": string (owner / contact person name if visible, else ""),
+  "phone": string (phone/mobile number digits only if visible, else ""),
+  "type": one of ${JSON.stringify(STORE_TYPES)} (infer best match from signboard/card, default "Cosmetic Specialist"),
+  "district": one of ${JSON.stringify(KERALA_DISTRICTS)} or "" (if city/town/pincode/address indicates a Kerala district, return exact district name, else ""),
+  "area": string (street, town, junction, or locality name if visible, else "")
+}
+Return ONLY valid JSON.`
+        : `You are reading a photo of an FMCG personal-care / hair-care product bottle, packet, or price tag in India.
+Extract the product details as JSON with these exact keys:
+{
+  "category": string (pick the closest match from ${JSON.stringify(categories)} if applicable, else ""),
+  "brand": string (brand name, e.g. "Indulekha", "Himalaya", "Kesh King", "Ustraa", "Head & Shoulders", "Mamaearth", etc.),
+  "variant": string (specific product / formulation name, e.g. "Bringha Hair Oil", "Anti-Dandruff Shampoo"),
+  "packSize": number or null (numeric net quantity/volume, e.g. 100, 200, 50),
+  "unit": one of ${JSON.stringify(UNITS)} (default "ml" for liquids/oils/shampoos, "gm" for creams/powders),
+  "mrp": number or null (Printed MRP in INR ₹ if visible on label/sticker, e.g. 199, 432, else null)
+}
+Return ONLY valid JSON.`;
+
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                {
+                  inline_data: {
+                    mime_type: mimeType,
+                    data,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+          },
+        }),
+      }
+    );
+
+    if (!geminiRes.ok) {
+      const errText = await geminiRes.text();
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Gemini API error (${geminiRes.status}): ${errText.slice(0, 200)}`,
+        },
+        { status: 502 }
+      );
+    }
+
+    const geminiJson = await geminiRes.json();
+    const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const cleanedJsonText = rawText
+      .replace(/^```json\s*/i, "")
+      .replace(/```$/i, "")
+      .trim();
+
+    const parsed = JSON.parse(cleanedJsonText);
+
+    if (mode === "store" && parsed.district) {
+      const normalized = normalizeKeralaDistrict(parsed.district);
+      if ((KERALA_DISTRICTS as readonly string[]).includes(normalized)) {
+        parsed.district = normalized;
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      mode,
+      data: parsed,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to scan image";
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  }
+}

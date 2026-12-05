@@ -17,6 +17,7 @@ A mobile-first Progressive Web App (PWA) built for field sales representatives a
 - **Multi-SKU Fast Audit Flow**: **`Save & Audit Another SKU (Same Shop)`** keeps the current shop selected, clears SKU-specific fields, scrolls up, and auto-focuses the MRP numeric keypad.
 - **No-Junk Pricing & Margin Modes**: Only **Printed MRP (₹)** is mandatory. Wholesale cost supports **Benchmark (~%)**, **Not Disclosed**, **1-Tap Margin %**, or **Exact Invoice Cost**, plus optional store discount pricing.
 - **Shelf Photo Evidence**: Client-side auto-compressed (500×500 JPEG) camera capture.
+- **AI Vision Auto-Fill (Experimental — Trial)**: Optional **Scan Item** and **Scan Shop** buttons powered by Gemini Flash (`/api/scan`) to pre-fill Category, Brand, Pack Size, MRP, or Shop details from a photo (always verify before saving).
 - **Offline-First & PWA Installable**: Works in low-network areas with `Pending Sync` / `Queued` badges, automatic sync on reconnect, quick-edit support in **Audit Log**, and an install prompt banner.
 
 ### Executive Admin Portal (`/admin`)
@@ -58,7 +59,13 @@ A mobile-first Progressive Web App (PWA) built for field sales representatives a
    # or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
    ```
 
-3. **Production Build**:
+3. **AI Vision Scan (Optional / Experimental)**:
+   To enable **Scan Item** and **Scan Shop**, add a Gemini API key in `.env.local` or Vercel Environment Variables:
+   ```env
+   GEMINI_API_KEY=...
+   ```
+
+4. **Production Build**:
    ```bash
    npm run build
    ```
@@ -68,6 +75,10 @@ A mobile-first Progressive Web App (PWA) built for field sales representatives a
 ## Changelog
 
 ### 2026-12-05
+- **AI Vision Scan Trial (Experimental)** (`app/api/scan`):
+  - Added `/api/scan` powered by `gemini-3.5-flash-lite` for experimental photo-to-autofill on **Scan Item** (Category, Brand, Variant, Pack Size, Unit, MRP) and **Scan Shop** (Shop Name, Owner, Phone, Channel, District, Area).
+  - Marked clearly in the UI as **Experimental — Use with Caution (Verify Before Saving)**.
+- **No Auto-Selected Defaults (`ad7f105`)**: Removed pre-selected Shop, Category, Brand, and estimated MRP defaults so reps must explicitly pick real store/SKU data.
 - **Mobile & Admin UX Upgrades** (`5569e57`):
   - Added `inputMode="decimal"` numeric keypads on pricing/pack-size inputs and auto-focus on MRP after **`Save & Audit Another SKU (Same Shop)`**.
   - Added **Recent** (top 3 categories) quick-tap bar in Section 1.

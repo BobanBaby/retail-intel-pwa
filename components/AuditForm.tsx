@@ -515,6 +515,10 @@ export default function AuditForm({
   // Photo & Notes
   const [photoData, setPhotoData] = useState<string | null>(null);
   const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [scanningSku, setScanningSku] = useState(false);
+  const [skuScanStatus, setSkuScanStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [scanningStore, setScanningStore] = useState(false);
+  const [storeScanStatus, setStoreScanStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [notes, setNotes] = useState<string>("");
 
@@ -623,6 +627,168 @@ export default function AuditForm({
       console.error("Photo compression error", err);
     } finally {
       setCompressingPhoto(false);
+    }
+  };
+
+  // AI Vision Scan 1: Scan Product Packet / Bottle to auto-fill Category, Brand, Variant, Size, MRP
+  const handleScanSkuImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSkuScanStatus(null);
+    setScanningSku(true);
+    try {
+      const compressedBase64 = await compressImage(file);
+      setPhotoData(compressedBase64);
+
+      const res = await fetch("/api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "sku",
+          imageBase64: compressedBase64,
+          categories: availableCategories.map((c) => c.name),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.data) {
+        setSkuScanStatus({
+          type: "error",
+          text: json.error || "Could not read packet. Please enter manually.",
+        });
+        return;
+      }
+
+      const d = json.data as {
+        category?: string;
+        brand?: string;
+        variant?: string;
+        packSize?: number | null;
+        unit?: UnitType;
+        mrp?: number | null;
+      };
+
+      // 1. Match Category
+      let matchedCat = d.category
+        ? availableCategories.find(
+            (c) => c.name.trim().toLowerCase() === d.category!.trim().toLowerCase()
+          )
+        : undefined;
+      if (matchedCat) {
+        setSelectedCategoryId(matchedCat.id);
+        setUnit(matchedCat.unit);
+      }
+
+      // 2. Match Brand (inside matched category or fallback to Other)
+      const targetCat = matchedCat || selectedCategory;
+      if (d.brand && d.brand.trim()) {
+        const cleanBrand = d.brand.trim();
+        const foundBrand = targetCat.brands.find(
+          (b) => b.brand.toLowerCase() === cleanBrand.toLowerCase()
+        );
+        if (foundBrand) {
+          setSelectedBrand(foundBrand.brand);
+          setCustomBrand("");
+        } else {
+          setSelectedBrand("Other");
+          setCustomBrand(cleanBrand);
+        }
+      }
+
+      if (d.variant) setVariant(d.variant.trim());
+      if (d.unit && UNITS.includes(d.unit)) setUnit(d.unit);
+
+      if (d.packSize && d.packSize > 0) {
+        if (targetCat.defaultSizes.includes(d.packSize)) {
+          setPackSize(d.packSize);
+          setCustomPackSize("");
+        } else {
+          setPackSize(0);
+          setCustomPackSize(String(d.packSize));
+        }
+      }
+
+      if (d.mrp && d.mrp > 0) {
+        setMrp(String(Math.round(d.mrp)));
+      }
+
+      const summaryParts = [
+        d.brand || "Brand",
+        d.variant || "",
+        d.packSize ? `${d.packSize}${d.unit || "ml"}` : "",
+        d.mrp ? `MRP ₹${Math.round(d.mrp)}` : "",
+      ].filter(Boolean);
+
+      setSkuScanStatus({
+        type: "success",
+        text: `Auto-filled: ${summaryParts.join(" • ")} — Please verify before saving.`,
+      });
+    } catch (err) {
+      console.error("SKU scan error", err);
+      setSkuScanStatus({
+        type: "error",
+        text: "Network error while scanning packet. Please enter manually.",
+      });
+    } finally {
+      setScanningSku(false);
+      e.target.value = "";
+    }
+  };
+
+  // AI Vision Scan 2: Scan Shop Board / Visiting Card to auto-fill Store Details
+  const handleScanStoreImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStoreScanStatus(null);
+    setScanningStore(true);
+    try {
+      const compressedBase64 = await compressImage(file);
+      const res = await fetch("/api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "store",
+          imageBase64: compressedBase64,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.data) {
+        setStoreScanStatus({
+          type: "error",
+          text: json.error || "Could not read shop board/card. Please type manually.",
+        });
+        return;
+      }
+
+      const d = json.data as {
+        name?: string;
+        ownerName?: string;
+        phone?: string;
+        type?: StoreType;
+        district?: string;
+        area?: string;
+      };
+
+      if (d.name) setNewStoreName(d.name.trim());
+      if (d.ownerName) setNewStoreOwner(d.ownerName.trim());
+      if (d.phone) setNewStorePhone(d.phone.replace(/\D/g, "").slice(0, 12));
+      if (d.type && STORE_TYPES.includes(d.type)) setNewStoreType(d.type);
+      if (d.district) setNewStoreDistrict(d.district);
+      if (d.area) setNewStoreArea(d.area.trim());
+      setNewStoreState("Kerala");
+
+      setStoreScanStatus({
+        type: "success",
+        text: "Shop details auto-filled from photo! Please verify and save.",
+      });
+    } catch (err) {
+      console.error("Store scan error", err);
+      setStoreScanStatus({
+        type: "error",
+        text: "Network error while scanning shop photo.",
+      });
+    } finally {
+      setScanningStore(false);
+      e.target.value = "";
     }
   };
 
@@ -861,6 +1027,49 @@ export default function AuditForm({
       </div>
 
       <form onSubmit={handleSubmitAudit} className="space-y-4">
+        {/* AI VISION: SCAN PRODUCT PACKET TO AUTO-FILL */}
+        <div className="bg-gradient-to-r from-indigo-600 to-blue-600 text-white p-3.5 rounded-2xl shadow-md">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="flex items-center space-x-1.5">
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                <span className="text-xs font-extrabold uppercase tracking-wider">
+                  AI Packet Scan (Experimental)
+                </span>
+              </div>
+              <p className="text-[11px] text-blue-100 mt-0.5 leading-snug">
+                Experimental trial — use with caution. Always verify Brand, Size &amp; MRP before saving.
+              </p>
+            </div>
+            <label
+              className={`shrink-0 cursor-pointer bg-white text-blue-700 hover:bg-blue-50 font-bold text-xs px-3 py-2 rounded-xl shadow-xs flex items-center space-x-1.5 transition ${
+                scanningSku ? "opacity-70 pointer-events-none" : ""
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>{scanningSku ? "Scanning..." : "Scan Item"}</span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleScanSkuImage}
+                disabled={scanningSku}
+                className="hidden"
+              />
+            </label>
+          </div>
+          {skuScanStatus && (
+            <div
+              className={`mt-2.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-xl ${
+                skuScanStatus.type === "success"
+                  ? "bg-emerald-500/25 border border-emerald-300/50 text-white"
+                  : "bg-rose-500/30 border border-rose-300/50 text-rose-100"
+              }`}
+            >
+              {skuScanStatus.text}
+            </div>
+          )}
+        </div>
+
         {/* SECTION 1: PRODUCT CATEGORY SELECTION */}
         <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between mb-2">
@@ -1706,7 +1915,6 @@ export default function AuditForm({
               <input
                 type="file"
                 accept="image/*"
-                capture="environment"
                 onChange={handlePhotoUpload}
                 className="hidden"
               />
@@ -2309,6 +2517,46 @@ export default function AuditForm({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* AI VISION: SCAN SHOP BOARD / VISITING CARD */}
+            <div className="mb-3 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold text-indigo-900 flex items-center space-x-1">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>Scan Shop Board / Card (Experimental)</span>
+                  </span>
+                  <span className="text-[10px] text-indigo-700 block">
+                    Experimental trial — use with caution. Verify auto-filled details.
+                  </span>
+                </div>
+                <label
+                  className={`shrink-0 cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg flex items-center space-x-1 shadow-2xs transition ${
+                    scanningStore ? "opacity-70 pointer-events-none" : ""
+                  }`}
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{scanningStore ? "Reading..." : "Scan Shop"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleScanStoreImage}
+                    disabled={scanningStore}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              {storeScanStatus && (
+                <p
+                  className={`mt-1.5 text-[10px] font-semibold ${
+                    storeScanStatus.type === "success" ? "text-emerald-700" : "text-rose-600"
+                  }`}
+                >
+                  {storeScanStatus.text}
+                </p>
+              )}
+            </div>
+
             <form onSubmit={handleCreateStore} className="space-y-3">
               <div>
                 <label className="text-[11px] font-semibold text-slate-600 block mb-1">
