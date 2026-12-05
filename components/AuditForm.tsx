@@ -100,34 +100,10 @@ export default function AuditForm({
   allAudits = [],
   allowRepAddCategory = false,
 }: AuditFormProps) {
-  // Store Selection State — remembers the last selected/visited shop per rep
+  // Store Selection State — NEVER auto-select a shop so reps must consciously pick the shop they are visiting
   const lastStoreKey = `fieldintel_last_store_${(repName || "default").trim().toLowerCase()}`;
 
-  const resolvePreferredStoreId = (): string => {
-    if (preselectedStoreId && stores.some((s) => s.id === preselectedStoreId)) {
-      return preselectedStoreId;
-    }
-    if (typeof window !== "undefined") {
-      const savedId = localStorage.getItem(lastStoreKey);
-      if (savedId && stores.some((s) => s.id === savedId)) {
-        return savedId;
-      }
-    }
-    // Fallback to the store from the rep's most recent audit
-    if (allAudits.length > 0 && stores.length > 0) {
-      const sortedAudits = [...allAudits].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      for (const aud of sortedAudits) {
-        if (aud.storeId && stores.some((s) => s.id === aud.storeId)) {
-          return aud.storeId;
-        }
-      }
-    }
-    return stores[0]?.id || "";
-  };
-
-  const [selectedStoreId, setSelectedStoreId] = useState<string>(() => resolvePreferredStoreId());
+  const [selectedStoreId, setSelectedStoreId] = useState<string>(preselectedStoreId || "");
 
   const selectStore = (storeId: string) => {
     setSelectedStoreId(storeId);
@@ -209,16 +185,25 @@ export default function AuditForm({
   const [detectingGps, setDetectingGps] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (stores.length === 0) return;
-    const isCurrentValid = selectedStoreId && stores.some((s) => s.id === selectedStoreId);
-    if (!isCurrentValid) {
-      const preferred = resolvePreferredStoreId();
-      if (preferred) {
-        setSelectedStoreId(preferred);
+  // Resolve last visited shop for optional 1-tap quick-pick chip (never auto-selected)
+  const lastVisitedStore = useMemo(() => {
+    if (stores.length === 0) return undefined;
+    if (typeof window !== "undefined") {
+      const savedId = localStorage.getItem(lastStoreKey);
+      const found = savedId ? stores.find((s) => s.id === savedId) : undefined;
+      if (found) return found;
+    }
+    if (allAudits.length > 0) {
+      const sortedAudits = [...allAudits].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      for (const aud of sortedAudits) {
+        const found = aud.storeId ? stores.find((s) => s.id === aud.storeId) : undefined;
+        if (found) return found;
       }
     }
-  }, [stores, allAudits, selectedStoreId, lastStoreKey]);
+    return undefined;
+  }, [stores, allAudits, lastStoreKey]);
 
   // Available unique districts from registered stores
   const availableDistricts = useMemo(() => {
@@ -326,14 +311,10 @@ export default function AuditForm({
     return buildMergedProductCategories(customCategories, customBrands, allAudits, allowRepAddCategory);
   }, [customCategories, customBrands, allAudits, allowRepAddCategory]);
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
-    availableCategories[0]?.id || PRODUCT_CATEGORIES[0]?.id || "beard-oil"
-  );
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
 
-  const selectedCategory =
-    availableCategories.find((c) => c.id === selectedCategoryId) ||
-    availableCategories[0] ||
-    PRODUCT_CATEGORIES[0];
+  const activeCategoryObj = availableCategories.find((c) => c.id === selectedCategoryId) || null;
+  const selectedCategory = activeCategoryObj || availableCategories[0] || PRODUCT_CATEGORIES[0];
 
   const [customCategoryName, setCustomCategoryName] = useState("");
 
@@ -352,18 +333,12 @@ export default function AuditForm({
   const [newBrandMargin, setNewBrandMargin] = useState("20");
   const [newBrandUnit, setNewBrandUnit] = useState<UnitType>("ml");
 
-  // Product / Competitor State
-  const [selectedBrand, setSelectedBrand] = useState<string>(
-    availableCategories[0]?.brands[0]?.brand || "Other"
-  );
+  // Product / Competitor State — start empty so reps explicitly choose brand & SKU
+  const [selectedBrand, setSelectedBrand] = useState<string>("");
   const [customBrand, setCustomBrand] = useState<string>("");
-  const [variant, setVariant] = useState<string>(
-    availableCategories[0]?.brands[0]?.variants[0] || "Standard"
-  );
-  const [packSize, setPackSize] = useState<number>(
-    availableCategories[0]?.defaultSizes[0] || 100
-  );
-  const [unit, setUnit] = useState<UnitType>(availableCategories[0]?.unit || "ml");
+  const [variant, setVariant] = useState<string>("");
+  const [packSize, setPackSize] = useState<number>(100);
+  const [unit, setUnit] = useState<UnitType>("ml");
   const [customPackSize, setCustomPackSize] = useState<string>("");
 
   // Brand Search & Modal State (matching store selector pattern)
@@ -508,8 +483,6 @@ export default function AuditForm({
     const defSize = item.commonSizes[0] || targetCat?.defaultSizes[0] || 100;
     setPackSize(defSize);
     setCustomPackSize("");
-    const estMrp = Math.round(defSize * 1.5);
-    setMrp(String(estMrp));
     setCustomCostInput("");
     setIsDiscounted(false);
     setCustomDiscountPrice("");
@@ -526,8 +499,8 @@ export default function AuditForm({
     setBrandSearchQuery("");
   };
 
-  // Pricing State
-  const [mrp, setMrp] = useState<string>("199");
+  // Pricing State — MRP starts empty so rep enters actual packet MRP
+  const [mrp, setMrp] = useState<string>("");
   const [costMode, setCostMode] = useState<"benchmark" | "preset_margin" | "exact_cost" | "undisclosed">("benchmark");
   const [marginPreset, setMarginPreset] = useState<number>(20);
   const [customCostInput, setCustomCostInput] = useState<string>("");
@@ -548,38 +521,31 @@ export default function AuditForm({
   // UI Feedback
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
-  // Selected Store Object
-  const currentStore = stores.find((s) => s.id === selectedStoreId) || stores[0];
+  // Selected Store Object (no fallback to stores[0] so shop is never pre-selected silently)
+  const currentStore = selectedStoreId ? stores.find((s) => s.id === selectedStoreId) : undefined;
 
   // Active Brand in selected category
-  const activeBrandConfig = selectedCategory.brands.find((b) => b.brand === selectedBrand);
+  const activeBrandConfig = selectedBrand
+    ? selectedCategory.brands.find((b) => b.brand === selectedBrand)
+    : undefined;
   const benchmarkMargin = activeBrandConfig?.typicalMargin || 20;
 
-  // Handle Category Change
+  // Handle Category Change — clear brand & MRP so rep picks the actual competitor brand
   const handleSelectCategory = (cat: ProductCategoryConfig) => {
     setSelectedCategoryId(cat.id);
     setUnit(cat.unit);
-    const firstBrand = cat.brands[0];
-    if (firstBrand) {
-      setSelectedBrand(firstBrand.brand);
-      setVariant(firstBrand.variants[0] || "");
-      const defSize = firstBrand.commonSizes[0] || cat.defaultSizes[0] || 100;
-      setPackSize(defSize);
-      setCustomPackSize("");
-      const estMrp = Math.round(defSize * 1.5);
-      setMrp(String(estMrp));
-      setCustomCostInput("");
-      setIsDiscounted(false);
-      setCustomDiscountPrice("");
-    } else {
-      setSelectedBrand("Other");
-      setVariant("");
-      setPackSize(cat.defaultSizes[0] || 100);
-      setCustomPackSize("");
-    }
+    setSelectedBrand("");
+    setCustomBrand("");
+    setVariant("");
+    setPackSize(cat.defaultSizes[0] || 100);
+    setCustomPackSize("");
+    setMrp("");
+    setCustomCostInput("");
+    setIsDiscounted(false);
+    setCustomDiscountPrice("");
   };
 
-  // Handle Brand Selection
+  // Handle Brand Selection — do not pre-fill estimated MRP
   const handleSelectBrand = (brandName: string) => {
     setSelectedBrand(brandName);
     const bConfig = selectedCategory.brands.find((b) => b.brand === brandName);
@@ -588,8 +554,6 @@ export default function AuditForm({
       const defSize = bConfig.commonSizes[0] || selectedCategory.defaultSizes[0] || 100;
       setPackSize(defSize);
       setCustomPackSize("");
-      const estMrp = Math.round(defSize * 1.5);
-      setMrp(String(estMrp));
       setCustomCostInput("");
       setIsDiscounted(false);
       setCustomDiscountPrice("");
@@ -706,7 +670,8 @@ export default function AuditForm({
   // Submit Audit
   const handleSubmitAudit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentStore) return;
+    if (!currentStore || !selectedCategoryId || !selectedBrand) return;
+    if (selectedBrand === "Other" && !customBrand.trim()) return;
 
     const finalBrand =
       selectedBrand === "Other" && customBrand.trim()
@@ -797,17 +762,27 @@ export default function AuditForm({
     setSelectedTags([]);
     setNotes("");
 
+    setMrp("");
+    setSelectedBrand("");
+    setCustomBrand("");
+    setVariant("");
+    setCustomCostInput("");
+    setIsDiscounted(false);
+    setCustomDiscountPrice("");
+
     if (isAnotherSku) {
-      setMrp("");
-      setCustomCostInput("");
-      setIsDiscounted(false);
-      setCustomDiscountPrice("");
       setTimeout(() => {
         formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 120);
       setTimeout(() => {
         mrpInputRef.current?.focus();
       }, 420);
+    } else {
+      setSelectedStoreId("");
+      setSelectedCategoryId("");
+      setTimeout(() => {
+        formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
     }
 
     setTimeout(() => {
@@ -1056,6 +1031,27 @@ export default function AuditForm({
                   </div>
                 </div>
               </button>
+
+              {/* Optional 1-tap quick-pick for Last Visited Shop (never auto-selected) */}
+              {!currentStore && lastVisitedStore && (
+                <div className="flex items-center justify-between bg-blue-50/70 border border-blue-200 rounded-xl px-3 py-2">
+                  <div className="min-w-0 pr-2">
+                    <span className="text-[10px] font-bold text-blue-700 uppercase block">
+                      Last Visited Shop
+                    </span>
+                    <span className="text-xs font-bold text-slate-900 truncate block">
+                      {lastVisitedStore.name} &bull; {lastVisitedStore.area}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => selectStore(lastVisitedStore.id)}
+                    className="text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 rounded-lg shrink-0 transition"
+                  >
+                    Select Shop
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1086,7 +1082,7 @@ export default function AuditForm({
             <button
               type="button"
               onClick={() => {
-                setBrandSearchCategoryFilter(selectedCategory.id);
+                setBrandSearchCategoryFilter(selectedCategoryId ? selectedCategory.id : "All");
                 setShowBrandSearchModal(true);
                 setTimeout(() => brandSearchInputRef.current?.focus(), 150);
               }}
@@ -1094,49 +1090,91 @@ export default function AuditForm({
             >
               <div className="flex items-start justify-between gap-2.5">
                 <div className="flex-1 min-w-0">
-                  {/* Top row: Brand Name & Priority Badge */}
-                  <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                    {activeBrandConfig?.priority && (
-                      <span className="text-[10px] bg-amber-500 text-white font-black px-2 py-0.5 rounded shadow-2xs shrink-0">
-                        Priority #{activeBrandConfig.priority}
-                      </span>
-                    )}
-                    <span className="text-sm sm:text-base font-black text-slate-900 break-words leading-snug">
-                      {selectedBrand === "Other"
-                        ? (customBrand.trim() || "Custom Competitor Brand")
-                        : selectedBrand}
-                    </span>
-                  </div>
+                  {selectedBrand ? (
+                    <>
+                      {/* Top row: Brand Name & Priority Badge */}
+                      <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                        {activeBrandConfig?.priority && (
+                          <span className="text-[10px] bg-amber-500 text-white font-black px-2 py-0.5 rounded shadow-2xs shrink-0">
+                            Priority #{activeBrandConfig.priority}
+                          </span>
+                        )}
+                        <span className="text-sm sm:text-base font-black text-slate-900 break-words leading-snug">
+                          {selectedBrand === "Other"
+                            ? (customBrand.trim() || "Custom Competitor Brand")
+                            : selectedBrand}
+                        </span>
+                      </div>
 
-                  {/* Pills row: Category & Typical Margin */}
-                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                    <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full shrink-0">
-                      {selectedCategory.name}
-                    </span>
-                    {activeBrandConfig && (
-                      <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
-                        ~{activeBrandConfig.typicalMargin}% Margin
-                      </span>
-                    )}
-                  </div>
+                      {/* Pills row: Category & Typical Margin */}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full shrink-0">
+                          {selectedCategory.name}
+                        </span>
+                        {activeBrandConfig && (
+                          <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
+                            ~{activeBrandConfig.typicalMargin}% Margin
+                          </span>
+                        )}
+                      </div>
 
-                  {/* Variant & Pack Details */}
-                  <p className="text-[11px] text-slate-500 mt-1 flex items-center space-x-1">
-                    <Sparkles className="w-3 h-3 text-amber-500 shrink-0" />
-                    <span>
-                      {selectedBrand === "Other"
-                        ? "Custom competitor entry • Enter details below"
-                        : `Variant: ${variant || "Standard"} • ${packSize}${unit}`}
-                    </span>
-                  </p>
+                      {/* Variant & Pack Details */}
+                      <p className="text-[11px] text-slate-500 mt-1 flex items-center space-x-1">
+                        <Sparkles className="w-3 h-3 text-amber-500 shrink-0" />
+                        <span>
+                          {selectedBrand === "Other"
+                            ? "Custom competitor entry • Enter details below"
+                            : `Variant: ${variant || "Standard"} • ${packSize}${unit}`}
+                        </span>
+                      </p>
+                    </>
+                  ) : (
+                    <div>
+                      <div className="text-sm font-bold text-slate-800">
+                        Select Competitor Brand
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {selectedCategoryId
+                          ? `Tap to choose or search brand in ${selectedCategory.name}`
+                          : "Select a product category above or search all brands..."}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="shrink-0 flex items-center space-x-1 bg-blue-600 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold shadow-xs group-hover:bg-blue-700 transition mt-0.5">
                   <Search className="w-3.5 h-3.5" />
-                  <span>Change</span>
+                  <span>{selectedBrand ? "Change" : "Select"}</span>
                 </div>
               </div>
             </button>
+
+            {/* Quick 1-Tap Brand Pills for Selected Category when no brand chosen yet */}
+            {selectedCategoryId && !selectedBrand && selectedCategory.brands.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {selectedCategory.brands.slice(0, 6).map((b) => (
+                  <button
+                    key={b.brand}
+                    type="button"
+                    onClick={() => handleSelectBrand(b.brand)}
+                    className="text-[11px] bg-slate-100 hover:bg-blue-50 hover:border-blue-300 border border-slate-200 text-slate-800 font-semibold px-2.5 py-1 rounded-lg transition"
+                  >
+                    {b.priority ? `#${b.priority} ` : ""}
+                    {b.brand}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedBrand("Other");
+                    setCustomBrand("");
+                  }}
+                  className="text-[11px] bg-slate-50 hover:bg-slate-100 border border-dashed border-slate-300 text-slate-600 font-semibold px-2.5 py-1 rounded-lg transition"
+                >
+                  + Other Brand
+                </button>
+              </div>
+            )}
           </div>
 
           {selectedBrand === "Other" && (
@@ -1728,9 +1766,25 @@ export default function AuditForm({
             onClick={() => {
               submitModeRef.current = "another_sku";
             }}
-            disabled={stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid}
+            disabled={
+              stores.length === 0 ||
+              !currentStore ||
+              !selectedCategoryId ||
+              !selectedBrand ||
+              (selectedBrand === "Other" && !customBrand.trim()) ||
+              mrpNum <= 0 ||
+              isCostExceedingMrp ||
+              isDiscountInvalid
+            }
             className={`w-full font-bold text-xs sm:text-sm py-3 px-4 rounded-2xl border transition flex items-center justify-center space-x-2 ${
-              stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid
+              stores.length === 0 ||
+              !currentStore ||
+              !selectedCategoryId ||
+              !selectedBrand ||
+              (selectedBrand === "Other" && !customBrand.trim()) ||
+              mrpNum <= 0 ||
+              isCostExceedingMrp ||
+              isDiscountInvalid
                 ? "bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed"
                 : "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-800 active:scale-[0.99]"
             }`}
@@ -1744,9 +1798,25 @@ export default function AuditForm({
             onClick={() => {
               submitModeRef.current = "normal";
             }}
-            disabled={stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid}
+            disabled={
+              stores.length === 0 ||
+              !currentStore ||
+              !selectedCategoryId ||
+              !selectedBrand ||
+              (selectedBrand === "Other" && !customBrand.trim()) ||
+              mrpNum <= 0 ||
+              isCostExceedingMrp ||
+              isDiscountInvalid
+            }
             className={`w-full font-bold text-sm py-3.5 px-4 rounded-2xl shadow-md transition flex items-center justify-center space-x-2 ${
-              stores.length === 0 || mrpNum <= 0 || isCostExceedingMrp || isDiscountInvalid
+              stores.length === 0 ||
+              !currentStore ||
+              !selectedCategoryId ||
+              !selectedBrand ||
+              (selectedBrand === "Other" && !customBrand.trim()) ||
+              mrpNum <= 0 ||
+              isCostExceedingMrp ||
+              isDiscountInvalid
                 ? "bg-slate-300 text-slate-500 cursor-not-allowed"
                 : "bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white active:scale-[0.99]"
             }`}
@@ -1754,12 +1824,18 @@ export default function AuditForm({
             <span>
               {stores.length === 0
                 ? "Please Register Shop First"
+                : !selectedCategoryId
+                ? "1. Select Product Category"
+                : !currentStore
+                ? "2. Select Retail Shop"
+                : !selectedBrand || (selectedBrand === "Other" && !customBrand.trim())
+                ? "3. Select Competitor Brand"
                 : isCostExceedingMrp
                 ? "Wholesale Cost Exceeds MRP"
                 : isDiscountInvalid
                 ? "Selling Price Exceeds MRP"
                 : mrpNum <= 0
-                ? "Enter Printed MRP"
+                ? "4. Enter Printed MRP"
                 : "Save Competitor Audit"}
             </span>
             <ChevronRight className="w-4 h-4" />
