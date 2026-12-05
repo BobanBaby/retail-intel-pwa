@@ -310,6 +310,80 @@ export async function updateAuditCategoryAsync(
   return updated;
 }
 
+export async function mergeDistrictAsync(
+  sourceDistrict: string,
+  targetDistrict: string
+): Promise<CentralData> {
+  const data = await getCentralDataAsync();
+  const srcKey = sourceDistrict.trim().toLowerCase();
+  const cleanTarget = targetDistrict.trim();
+
+  const updatedStores = data.stores.map((s) => {
+    const sDist = (s.district || "Unassigned").trim().toLowerCase();
+    if (sDist === srcKey) {
+      return {
+        ...s,
+        district: cleanTarget,
+        state: !s.state || s.state === "State" ? "Kerala" : s.state,
+      };
+    }
+    return s;
+  });
+
+  const updatedAudits = data.audits.map((a) => {
+    const aDist = (a.district || "Unassigned").trim().toLowerCase();
+    if (aDist === srcKey) {
+      return {
+        ...a,
+        district: cleanTarget,
+        state: !a.state || a.state === "State" ? "Kerala" : a.state,
+      };
+    }
+    return a;
+  });
+
+  const updated: CentralData = {
+    ...data,
+    stores: updatedStores,
+    audits: updatedAudits,
+    lastUpdated: new Date().toISOString(),
+  };
+  await saveCentralDataAsync(updated);
+  return updated;
+}
+
+export async function mergeRepAsync(
+  sourceRep: string,
+  targetRep: string
+): Promise<CentralData> {
+  const data = await getCentralDataAsync();
+  const srcKey = sourceRep.trim().toLowerCase();
+  const cleanTarget = targetRep.trim();
+
+  const updatedAudits = data.audits.map((a) => {
+    if ((a.repName || "").trim().toLowerCase() === srcKey) {
+      return { ...a, repName: cleanTarget };
+    }
+    return a;
+  });
+
+  const updatedStores = data.stores.map((s) => {
+    if ((s.addedByRep || "").trim().toLowerCase() === srcKey) {
+      return { ...s, addedByRep: cleanTarget };
+    }
+    return s;
+  });
+
+  const updated: CentralData = {
+    ...data,
+    stores: updatedStores,
+    audits: updatedAudits,
+    lastUpdated: new Date().toISOString(),
+  };
+  await saveCentralDataAsync(updated);
+  return updated;
+}
+
 export async function deleteCentralStoreAsync(storeId: string): Promise<CentralData> {
   const data = await getCentralDataAsync();
   const filteredStores = data.stores.filter((s) => s.id !== storeId);

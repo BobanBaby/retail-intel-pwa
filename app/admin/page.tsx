@@ -80,6 +80,8 @@ import {
   saveAllowRepAddCategory,
   getAllowRepAddCategory,
   reassignAuditCategory,
+  mergeDistrictOnNetwork,
+  mergeRepOnNetwork,
 } from "@/lib/storage";
 
 // Default admin PIN for security
@@ -188,6 +190,23 @@ export default function AdminPage() {
 
   // Shelf Photo Viewer Modal State
   const [viewPhotoAudit, setViewPhotoAudit] = useState<AuditRecord | null>(null);
+
+  // Merge Wrong District Modal State
+  const [mergeDistrictModal, setMergeDistrictModal] = useState<{
+    sourceDistrict: string;
+    auditsCount: number;
+    storesCount: number;
+  } | null>(null);
+  const [targetMergeDistrict, setTargetMergeDistrict] = useState<string>(KERALA_DISTRICTS[0]);
+  const [isMergingDistrict, setIsMergingDistrict] = useState<boolean>(false);
+
+  // Merge / Rename Wrong Rep Modal State
+  const [mergeRepModal, setMergeRepModal] = useState<{
+    sourceRep: string;
+    auditsCount: number;
+  } | null>(null);
+  const [targetMergeRep, setTargetMergeRep] = useState<string>("");
+  const [isMergingRep, setIsMergingRep] = useState<boolean>(false);
 
   // Store Directory State
   const [storeSearch, setStoreSearch] = useState("");
@@ -772,6 +791,63 @@ export default function AdminPage() {
     (kd) => (districtStatsMap[kd]?.auditsCount || 0) > 0
   ).length;
 
+  // Detect raw non-standard district names (e.g. "Trivandrum", "THIRUVANANTHAPURAM", "KASARAGOD", "KANNIYAKUMARI")
+  const rawNonStandardDistricts = (() => {
+    const keralaSet = new Set<string>(KERALA_DISTRICTS);
+    const map = new Map<string, { raw: string; auditsCount: number; storesCount: number }>();
+    audits.forEach((a) => {
+      const raw = (a.district || "Unassigned").trim();
+      if (!keralaSet.has(raw)) {
+        const entry = map.get(raw) || { raw, auditsCount: 0, storesCount: 0 };
+        entry.auditsCount += 1;
+        map.set(raw, entry);
+      }
+    });
+    stores.forEach((s) => {
+      const raw = (s.district || "Unassigned").trim();
+      if (!keralaSet.has(raw)) {
+        const entry = map.get(raw) || { raw, auditsCount: 0, storesCount: 0 };
+        entry.storesCount += 1;
+        map.set(raw, entry);
+      }
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => b.auditsCount + b.storesCount - (a.auditsCount + a.storesCount)
+    );
+  })();
+
+  const handleOpenMergeDistrict = (rawDistrict: string, auditsCount: number, storesCount: number) => {
+    const normalized = normalizeKeralaDistrict(rawDistrict);
+    const keralaSet = new Set<string>(KERALA_DISTRICTS);
+    setTargetMergeDistrict(keralaSet.has(normalized) ? normalized : KERALA_DISTRICTS[0]);
+    setMergeDistrictModal({ sourceDistrict: rawDistrict, auditsCount, storesCount });
+  };
+
+  const handleExecuteMergeDistrict = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mergeDistrictModal || !targetMergeDistrict.trim()) return;
+    setIsMergingDistrict(true);
+    const res = await mergeDistrictOnNetwork(
+      mergeDistrictModal.sourceDistrict,
+      targetMergeDistrict.trim()
+    );
+    setAudits(res.audits);
+    setStores(res.stores);
+    setIsMergingDistrict(false);
+    setMergeDistrictModal(null);
+  };
+
+  const handleExecuteMergeRep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mergeRepModal || !targetMergeRep.trim()) return;
+    setIsMergingRep(true);
+    const res = await mergeRepOnNetwork(mergeRepModal.sourceRep, targetMergeRep.trim());
+    setAudits(res.audits);
+    setStores(res.stores);
+    setIsMergingRep(false);
+    setMergeRepModal(null);
+  };
+
   const handleCopyDailySummary = async () => {
     const todayStr = new Date().toLocaleDateString("en-IN", {
       day: "2-digit",
@@ -1293,19 +1369,33 @@ export default function AdminPage() {
                           <td className="py-2.5 text-slate-500 text-[11px] truncate max-w-[130px]">
                             {rep.districtsList}
                           </td>
-                          <td className="py-2.5 text-right">
-                            <button
-                              onClick={() =>
-                                setSelectedRep(selectedRep === rep.repName ? "All" : rep.repName)
-                              }
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                                selectedRep === rep.repName
-                                  ? "bg-blue-600 text-white"
-                                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                              }`}
-                            >
-                              {selectedRep === rep.repName ? "Filtering" : "Filter"}
-                            </button>
+                          <td className="py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center space-x-1">
+                              <button
+                                onClick={() =>
+                                  setSelectedRep(selectedRep === rep.repName ? "All" : rep.repName)
+                                }
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                  selectedRep === rep.repName
+                                    ? "bg-blue-600 text-white"
+                                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                }`}
+                              >
+                                {selectedRep === rep.repName ? "Filtering" : "Filter"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const otherRep = repPerformance.find((r) => r.repName !== rep.repName)?.repName || "";
+                                  setTargetMergeRep(otherRep || rep.repName);
+                                  setMergeRepModal({ sourceRep: rep.repName, auditsCount: rep.auditsCount });
+                                }}
+                                className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"
+                                title="Merge or rename this sales rep across all audits"
+                              >
+                                Merge
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1327,6 +1417,36 @@ export default function AdminPage() {
                     {keralaCoveredCount} / 14 Kerala Districts Covered
                   </span>
                 </div>
+
+                {/* Non-Standard / Wrong District Entries Alert */}
+                {rawNonStandardDistricts.length > 0 && (
+                  <div className="mb-3 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                    <div className="flex items-center space-x-1.5 text-[11px] font-bold text-amber-900 mb-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        {rawNonStandardDistricts.length} Non-Standard / Typo District Entry(s) Found — Click to Merge:
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {rawNonStandardDistricts.map((item) => (
+                        <button
+                          key={item.raw}
+                          type="button"
+                          onClick={() =>
+                            handleOpenMergeDistrict(item.raw, item.auditsCount, item.storesCount)
+                          }
+                          className="text-[11px] bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 font-semibold px-2 py-1 rounded-lg flex items-center space-x-1.5 transition shadow-2xs"
+                        >
+                          <span>{item.raw}</span>
+                          <span className="text-[10px] text-amber-700">
+                            ({item.auditsCount}a / {item.storesCount}s)
+                          </span>
+                          <span className="text-[10px] font-bold text-blue-600">Merge &rarr;</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
@@ -1364,21 +1484,39 @@ export default function AdminPage() {
                           <td className="py-2.5 text-right font-black text-emerald-600">
                             {dist.avgMargin}%
                           </td>
-                          <td className="py-2.5 text-right">
-                            <button
-                              onClick={() =>
-                                setSelectedDistrict(
-                                  selectedDistrict === dist.district ? "All" : dist.district
-                                )
-                              }
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                                selectedDistrict === dist.district
-                                  ? "bg-emerald-600 text-white"
-                                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                              }`}
-                            >
-                              {selectedDistrict === dist.district ? "Filtering" : "Filter"}
-                            </button>
+                          <td className="py-2.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center space-x-1">
+                              <button
+                                onClick={() =>
+                                  setSelectedDistrict(
+                                    selectedDistrict === dist.district ? "All" : dist.district
+                                  )
+                                }
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                                  selectedDistrict === dist.district
+                                    ? "bg-emerald-600 text-white"
+                                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                }`}
+                              >
+                                {selectedDistrict === dist.district ? "Filtering" : "Filter"}
+                              </button>
+                              {(dist.auditsCount > 0 || dist.storesCount > 0) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenMergeDistrict(
+                                      dist.district,
+                                      dist.auditsCount,
+                                      dist.storesCount
+                                    )
+                                  }
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"
+                                  title="Merge this district into another standard district"
+                                >
+                                  Merge
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -3100,6 +3238,178 @@ export default function AdminPage() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Merge Wrong District Modal */}
+      {mergeDistrictModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 bg-amber-50 border-b border-amber-100 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center text-amber-700">
+                  <MapPin className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">Merge Wrong District Entry</h4>
+                  <p className="text-[11px] text-slate-600">
+                    {mergeDistrictModal.auditsCount} audits &bull; {mergeDistrictModal.storesCount} shops
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMergeDistrictModal(null)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleExecuteMergeDistrict} className="p-4 space-y-3">
+              <div>
+                <span className="text-[10px] text-slate-400 font-semibold block uppercase">
+                  Wrong / Source District:
+                </span>
+                <span className="text-xs font-bold text-rose-600">
+                  {mergeDistrictModal.sourceDistrict}
+                </span>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Merge Into Standard Kerala District:
+                </label>
+                <select
+                  value={targetMergeDistrict}
+                  onChange={(e) => setTargetMergeDistrict(e.target.value)}
+                  className="w-full text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-hidden"
+                >
+                  {KERALA_DISTRICTS.map((kd) => (
+                    <option key={kd} value={kd}>
+                      {kd}
+                    </option>
+                  ))}
+                  <option value="Other / Outside Kerala">Other / Outside Kerala</option>
+                </select>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setMergeDistrictModal(null)}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isMergingDistrict}
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs"
+                >
+                  {isMergingDistrict ? "Merging..." : "Merge All Records"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Merge / Rename Sales Rep Modal */}
+      {mergeRepModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 bg-blue-50 border-b border-blue-100 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-blue-700">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">Merge / Rename Sales Rep</h4>
+                  <p className="text-[11px] text-slate-600">
+                    {mergeRepModal.auditsCount} audits currently under this name
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMergeRepModal(null)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleExecuteMergeRep} className="p-4 space-y-3">
+              <div>
+                <span className="text-[10px] text-slate-400 font-semibold block uppercase">
+                  Current / Wrong Rep Entry:
+                </span>
+                <span className="text-xs font-bold text-rose-600">{mergeRepModal.sourceRep}</span>
+              </div>
+
+              {repPerformance.length > 1 && (
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    Quick Pick Existing Rep:
+                  </label>
+                  <select
+                    value={
+                      repPerformance.some((r) => r.repName === targetMergeRep)
+                        ? targetMergeRep
+                        : "__custom__"
+                    }
+                    onChange={(e) => {
+                      if (e.target.value !== "__custom__") {
+                        setTargetMergeRep(e.target.value);
+                      }
+                    }}
+                    className="w-full text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-hidden"
+                  >
+                    {repPerformance
+                      .filter((r) => r.repName !== mergeRepModal.sourceRep)
+                      .map((r) => (
+                        <option key={r.repName} value={r.repName}>
+                          {r.repName} ({r.auditsCount} audits)
+                        </option>
+                      ))}
+                    <option value="__custom__">Type custom / corrected name below...</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Target Rep Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={targetMergeRep}
+                  onChange={(e) => setTargetMergeRep(e.target.value)}
+                  placeholder="Enter exact sales rep name"
+                  className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-hidden"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setMergeRepModal(null)}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isMergingRep || !targetMergeRep.trim()}
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs"
+                >
+                  {isMergingRep ? "Merging..." : "Merge & Update"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

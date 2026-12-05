@@ -348,6 +348,104 @@ export async function saveCategoryToNetwork(cat: CustomCategoryEntry): Promise<{
   return { success: true, categories: getCustomCategories() };
 }
 
+export async function mergeDistrictOnNetwork(
+  sourceDistrict: string,
+  targetDistrict: string
+): Promise<{ success: boolean; audits: AuditRecord[]; stores: Store[] }> {
+  const srcKey = sourceDistrict.trim().toLowerCase();
+  const cleanTarget = targetDistrict.trim();
+
+  const updatedAudits = getAudits().map((a) =>
+    (a.district || "Unassigned").trim().toLowerCase() === srcKey
+      ? { ...a, district: cleanTarget }
+      : a
+  );
+  const updatedStores = getStores().map((s) =>
+    (s.district || "Unassigned").trim().toLowerCase() === srcKey
+      ? { ...s, district: cleanTarget }
+      : s
+  );
+
+  if (typeof window !== "undefined") {
+    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(updatedAudits));
+    localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(updatedStores));
+  }
+
+  try {
+    const res = await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "merge_district",
+        sourceDistrict,
+        targetDistrict: cleanTarget,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (typeof window !== "undefined") {
+        if (data.audits) localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
+        if (data.stores) localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
+      }
+      return {
+        success: true,
+        audits: data.audits || updatedAudits,
+        stores: data.stores || updatedStores,
+      };
+    }
+  } catch (err) {
+    console.warn("mergeDistrictOnNetwork failed on server:", err);
+  }
+  return { success: true, audits: updatedAudits, stores: updatedStores };
+}
+
+export async function mergeRepOnNetwork(
+  sourceRep: string,
+  targetRep: string
+): Promise<{ success: boolean; audits: AuditRecord[]; stores: Store[] }> {
+  const srcKey = sourceRep.trim().toLowerCase();
+  const cleanTarget = targetRep.trim();
+
+  const updatedAudits = getAudits().map((a) =>
+    (a.repName || "").trim().toLowerCase() === srcKey ? { ...a, repName: cleanTarget } : a
+  );
+  const updatedStores = getStores().map((s) =>
+    (s.addedByRep || "").trim().toLowerCase() === srcKey ? { ...s, addedByRep: cleanTarget } : s
+  );
+
+  if (typeof window !== "undefined") {
+    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(updatedAudits));
+    localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(updatedStores));
+  }
+
+  try {
+    const res = await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "merge_rep",
+        sourceRep,
+        targetRep: cleanTarget,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (typeof window !== "undefined") {
+        if (data.audits) localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
+        if (data.stores) localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
+      }
+      return {
+        success: true,
+        audits: data.audits || updatedAudits,
+        stores: data.stores || updatedStores,
+      };
+    }
+  } catch (err) {
+    console.warn("mergeRepOnNetwork failed on server:", err);
+  }
+  return { success: true, audits: updatedAudits, stores: updatedStores };
+}
+
 // Build merged dynamic product categories combining:
 // 1) Base static PRODUCT_CATEGORIES
 // 2) Custom categories added by any rep

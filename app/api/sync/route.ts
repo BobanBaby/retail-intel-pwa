@@ -6,6 +6,8 @@ import {
   deleteCentralBrandAsync,
   deleteCentralCategoryAsync,
   updateAuditCategoryAsync,
+  mergeDistrictAsync,
+  mergeRepAsync,
   deleteCentralStoreAsync,
   deleteCentralAuditAsync,
   setCentralAdminPinAsync,
@@ -187,6 +189,44 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         message: `Audit record deleted from central repository`,
+        audits: updated.audits,
+        stores: updated.stores,
+        categories: updated.customCategories || [],
+        brands: updated.customBrands || [],
+      });
+    }
+
+    if (action === "merge_district") {
+      const { sourceDistrict, targetDistrict } = body;
+      if (!sourceDistrict || !targetDistrict) {
+        return NextResponse.json(
+          { success: false, error: "sourceDistrict and targetDistrict are required" },
+          { status: 400 }
+        );
+      }
+      const updated = await mergeDistrictAsync(String(sourceDistrict), String(targetDistrict));
+      return NextResponse.json({
+        success: true,
+        message: `Merged "${sourceDistrict}" into "${targetDistrict}" across all shops and audits`,
+        audits: updated.audits,
+        stores: updated.stores,
+        categories: updated.customCategories || [],
+        brands: updated.customBrands || [],
+      });
+    }
+
+    if (action === "merge_rep") {
+      const { sourceRep, targetRep } = body;
+      if (!sourceRep || !targetRep) {
+        return NextResponse.json(
+          { success: false, error: "sourceRep and targetRep are required" },
+          { status: 400 }
+        );
+      }
+      const updated = await mergeRepAsync(String(sourceRep), String(targetRep));
+      return NextResponse.json({
+        success: true,
+        message: `Merged "${sourceRep}" into "${targetRep}" across all audits and shops`,
         audits: updated.audits,
         stores: updated.stores,
         categories: updated.customCategories || [],
