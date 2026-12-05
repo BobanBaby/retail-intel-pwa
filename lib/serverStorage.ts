@@ -311,6 +311,41 @@ export async function updateAuditCategoryAsync(
   return updated;
 }
 
+export async function updateCentralAuditAsync(
+  auditId: string,
+  patch: Partial<Pick<AuditRecord, "mrp" | "shelfFacings" | "shelfPosition" | "turnoverSpeed" | "notes">>
+): Promise<CentralData> {
+  const data = await getCentralDataAsync();
+  const updatedAudits = data.audits.map((a) => {
+    if (a.id !== auditId) return a;
+    const nextMrp = patch.mrp !== undefined && patch.mrp > 0 ? patch.mrp : a.mrp;
+    const nextCustomerPrice = a.customerPrice === a.mrp ? nextMrp : a.customerPrice;
+    const nextMarginPct =
+      a.retailerCost > 0 && nextMrp > 0
+        ? parseFloat((((nextMrp - a.retailerCost) / nextMrp) * 100).toFixed(2))
+        : a.retailerMarginPct;
+
+    return {
+      ...a,
+      mrp: nextMrp,
+      customerPrice: nextCustomerPrice,
+      retailerMarginPct: nextMarginPct,
+      shelfFacings: patch.shelfFacings !== undefined ? patch.shelfFacings : a.shelfFacings,
+      shelfPosition: patch.shelfPosition !== undefined ? patch.shelfPosition : a.shelfPosition,
+      turnoverSpeed: patch.turnoverSpeed !== undefined ? patch.turnoverSpeed : a.turnoverSpeed,
+      notes: patch.notes !== undefined ? patch.notes : a.notes,
+    };
+  });
+
+  const updated: CentralData = {
+    ...data,
+    audits: updatedAudits,
+    lastUpdated: new Date().toISOString(),
+  };
+  await saveCentralDataAsync(updated);
+  return updated;
+}
+
 export async function mergeDistrictAsync(
   sourceDistrict: string,
   targetDistrict: string

@@ -6,6 +6,7 @@ import {
   deleteCentralBrandAsync,
   deleteCentralCategoryAsync,
   updateAuditCategoryAsync,
+  updateCentralAuditAsync,
   mergeDistrictAsync,
   mergeRepAsync,
   deleteCentralStoreAsync,
@@ -198,6 +199,22 @@ export async function POST(req: NextRequest) {
         stores: updated.stores,
         categories: updated.customCategories || [],
         brands: updated.customBrands || [],
+      });
+    }
+
+    if (action === "update_audit") {
+      const { auditId, patch } = body;
+      if (!auditId || !patch) {
+        return NextResponse.json(
+          { success: false, error: "auditId and patch are required" },
+          { status: 400 }
+        );
+      }
+      const updated = await updateCentralAuditAsync(String(auditId), patch);
+      return NextResponse.json({
+        success: true,
+        message: "Audit updated successfully",
+        audits: updated.audits,
       });
     }
 

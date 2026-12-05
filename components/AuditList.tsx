@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { AuditRecord } from "@/lib/types";
+import { AuditRecord, ShelfPosition } from "@/lib/types";
 import {
   Search,
   CheckCircle,
@@ -11,18 +11,50 @@ import {
   MapPin,
   X,
   Store as StoreIcon,
+  Edit2,
 } from "lucide-react";
 
 interface AuditListProps {
   audits: AuditRecord[];
   onDeleteAudit: (id: string) => void;
+  onUpdateAudit?: (
+    id: string,
+    patch: Partial<Pick<AuditRecord, "mrp" | "shelfFacings" | "shelfPosition" | "notes">>
+  ) => void;
 }
 
-export default function AuditList({ audits, onDeleteAudit }: AuditListProps) {
+export default function AuditList({ audits, onDeleteAudit, onUpdateAudit }: AuditListProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("All");
   const [selectedBrandFilter, setSelectedBrandFilter] = useState<string>("All");
   const [activeDetailAudit, setActiveDetailAudit] = useState<AuditRecord | null>(null);
+  const [editingAudit, setEditingAudit] = useState<AuditRecord | null>(null);
+  const [editMrp, setEditMrp] = useState("");
+  const [editFacings, setEditFacings] = useState("2");
+  const [editPosition, setEditPosition] = useState<ShelfPosition>("Eye Level (Prime)");
+  const [editNotes, setEditNotes] = useState("");
+
+  const openEditModal = (item: AuditRecord) => {
+    setEditingAudit(item);
+    setEditMrp(String(item.mrp));
+    setEditFacings(String(item.shelfFacings));
+    setEditPosition(item.shelfPosition);
+    setEditNotes(item.notes || "");
+  };
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAudit || !onUpdateAudit) return;
+    const mrpVal = parseFloat(editMrp);
+    if (!mrpVal || mrpVal <= 0) return;
+    onUpdateAudit(editingAudit.id, {
+      mrp: mrpVal,
+      shelfFacings: Math.max(1, parseInt(editFacings, 10) || 1),
+      shelfPosition: editPosition,
+      notes: editNotes.trim() || undefined,
+    });
+    setEditingAudit(null);
+  };
 
   // Extract unique categories & brands
   const uniqueCategories = [
@@ -234,6 +266,16 @@ export default function AuditList({ audits, onDeleteAudit }: AuditListProps) {
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 shrink-0">
+                    {onUpdateAudit && (
+                      <button
+                        onClick={() => openEditModal(item)}
+                        className="text-slate-600 hover:text-blue-600 font-semibold flex items-center space-x-1"
+                        title="Quick edit MRP, facings, or notes"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => setActiveDetailAudit(item)}
                       className="text-blue-600 hover:text-blue-700 font-semibold flex items-center space-x-1"
@@ -368,6 +410,106 @@ export default function AuditList({ audits, onDeleteAudit }: AuditListProps) {
             >
               Close Snapshot
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* QUICK EDIT MODAL */}
+      {editingAudit && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-slate-200">
+            <div className="flex items-start justify-between mb-3">
+              <div>
+                <span className="text-[10px] font-bold text-blue-600 uppercase">Quick Edit Audit</span>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {editingAudit.brand} &bull; {editingAudit.storeName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingAudit(null)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="space-y-3">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Printed MRP (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="1"
+                    required
+                    value={editMrp}
+                    onChange={(e) => setEditMrp(e.target.value)}
+                    className="w-full text-sm font-bold border border-slate-300 rounded-xl px-3 py-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Shelf Facings
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    value={editFacings}
+                    onChange={(e) => setEditFacings(e.target.value)}
+                    className="w-full text-sm font-bold border border-slate-300 rounded-xl px-3 py-1.5"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  Shelf Position
+                </label>
+                <select
+                  value={editPosition}
+                  onChange={(e) => setEditPosition(e.target.value as ShelfPosition)}
+                  className="w-full text-xs font-semibold border border-slate-300 rounded-xl px-2.5 py-2 bg-white"
+                >
+                  <option value="Eye Level (Prime)">Eye Level (Prime)</option>
+                  <option value="Top Shelf">Top Shelf</option>
+                  <option value="Middle Shelf">Middle Shelf</option>
+                  <option value="Bottom Shelf">Bottom Shelf</option>
+                  <option value="Behind / On Counter">Behind / On Counter</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                  Notes / Remarks
+                </label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full text-xs border border-slate-300 rounded-xl p-2"
+                />
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingAudit(null)}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

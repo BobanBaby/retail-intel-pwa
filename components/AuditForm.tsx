@@ -158,6 +158,7 @@ export default function AuditForm({
   const [newStoreGps, setNewStoreGps] = useState<{ lat: number; lng: number } | null>(null);
   const submitModeRef = useRef<"normal" | "another_sku">("normal");
   const formTopRef = useRef<HTMLDivElement>(null);
+  const mrpInputRef = useRef<HTMLInputElement>(null);
   const [submittedMessage, setSubmittedMessage] = useState<string>("Ready to sync or record next competitor.");
 
   // Silent GPS capture when opening Add New Shop modal so "Near Me" works automatically
@@ -804,12 +805,62 @@ export default function AuditForm({
       setTimeout(() => {
         formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 120);
+      setTimeout(() => {
+        mrpInputRef.current?.focus();
+      }, 420);
     }
 
     setTimeout(() => {
       setSubmittedSuccess(false);
     }, 2500);
   };
+
+  // Recent 3 categories used by this rep for 1-tap quick access
+  const recentCategories = useMemo(() => {
+    if (allAudits.length === 0) return [];
+    const seen = new Set<string>();
+    const list: ProductCategoryConfig[] = [];
+    const sorted = [...allAudits].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    for (const a of sorted) {
+      const catName = (a.category || "").trim().toLowerCase();
+      if (!catName || seen.has(catName)) continue;
+      const found = availableCategories.find((c) => c.name.trim().toLowerCase() === catName);
+      if (found) {
+        seen.add(catName);
+        list.push(found);
+        if (list.length >= 3) break;
+      }
+    }
+    return list;
+  }, [allAudits, availableCategories]);
+
+  // Today's audits at the currently selected store (for progress badge & duplicate SKU warning)
+  const todayAuditsAtCurrentStore = useMemo(() => {
+    if (!currentStore) return [];
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+    return allAudits.filter(
+      (a) => a.storeId === currentStore.id && a.createdAt?.startsWith(todayPrefix)
+    );
+  }, [allAudits, currentStore]);
+
+  const isDuplicateSkuToday = useMemo(() => {
+    if (!currentStore || todayAuditsAtCurrentStore.length === 0) return false;
+    const activeBrand = (
+      selectedBrand === "Other" && customBrand.trim() ? customBrand.trim() : selectedBrand
+    ).toLowerCase();
+    const activeVariant = (variant || "Standard").trim().toLowerCase();
+    const activeSize =
+      packSize === 0 && customPackSize ? parseFloat(customPackSize) || 100 : packSize;
+
+    return todayAuditsAtCurrentStore.some(
+      (a) =>
+        a.brand.trim().toLowerCase() === activeBrand &&
+        (a.variant || "Standard").trim().toLowerCase() === activeVariant &&
+        a.packSize === activeSize
+    );
+  }, [todayAuditsAtCurrentStore, currentStore, selectedBrand, customBrand, variant, packSize, customPackSize]);
 
   return (
     <div ref={formTopRef} className="pb-24 max-w-xl mx-auto px-4 pt-3">
@@ -853,6 +904,29 @@ export default function AuditForm({
               </button>
             )}
           </div>
+
+          {recentCategories.length > 0 && (
+            <div className="flex items-center flex-wrap gap-1.5 mb-2 pb-2 border-b border-slate-100">
+              <span className="text-[10px] font-bold text-slate-400 uppercase mr-0.5">Recent:</span>
+              {recentCategories.map((cat) => {
+                const active = selectedCategoryId === cat.id;
+                return (
+                  <button
+                    key={`recent-${cat.id}`}
+                    type="button"
+                    onClick={() => handleSelectCategory(cat)}
+                    className={`text-[11px] px-2.5 py-1 rounded-lg font-semibold transition border ${
+                      active
+                        ? "bg-blue-600 border-blue-600 text-white shadow-xs"
+                        : "bg-blue-50/70 border-blue-200 text-blue-800 hover:bg-blue-100"
+                    }`}
+                  >
+                    {cat.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-1.5 mb-2">
             {availableCategories.map((cat) => {
@@ -951,6 +1025,11 @@ export default function AuditForm({
                               {currentStore.district} &bull; {currentStore.area}
                             </span>
                           </span>
+                          {todayAuditsAtCurrentStore.length > 0 && (
+                            <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full shrink-0">
+                              {todayAuditsAtCurrentStore.length} SKU{todayAuditsAtCurrentStore.length > 1 ? "s" : ""} logged today
+                            </span>
+                          )}
                         </div>
 
                         {currentStore.ownerName && (
@@ -1126,7 +1205,30 @@ export default function AuditForm({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5 mb-2">
+            {recentCategories.length > 0 && (
+            <div className="flex items-center flex-wrap gap-1.5 mb-2 pb-2 border-b border-slate-100">
+              <span className="text-[10px] font-bold text-slate-400 uppercase mr-0.5">Recent:</span>
+              {recentCategories.map((cat) => {
+                const active = selectedCategoryId === cat.id;
+                return (
+                  <button
+                    key={`recent-${cat.id}`}
+                    type="button"
+                    onClick={() => handleSelectCategory(cat)}
+                    className={`text-[11px] px-2.5 py-1 rounded-lg font-semibold transition border ${
+                      active
+                        ? "bg-blue-600 border-blue-600 text-white shadow-xs"
+                        : "bg-blue-50/70 border-blue-200 text-blue-800 hover:bg-blue-100"
+                    }`}
+                  >
+                    {cat.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-1.5 mb-2">
               {selectedCategory.defaultSizes.map((sz) => (
                 <button
                   key={sz}
@@ -1150,6 +1252,7 @@ export default function AuditForm({
               <span className="text-[11px] text-slate-500">Custom size:</span>
               <input
                 type="number"
+                inputMode="decimal"
                 value={customPackSize}
                 onChange={(e) => {
                   setCustomPackSize(e.target.value);
@@ -1189,7 +1292,9 @@ export default function AuditForm({
             <div className="relative">
               <span className="absolute left-3 top-2 text-slate-400 text-lg font-bold">₹</span>
               <input
+                ref={mrpInputRef}
                 type="number"
+                inputMode="decimal"
                 min="1"
                 value={mrp}
                 onChange={(e) => setMrp(e.target.value)}
@@ -1299,7 +1404,30 @@ export default function AuditForm({
                 <span className="text-[10px] text-slate-500 font-semibold mb-1 block">
                   Tap retailer trade margin (wholesale cost calculates automatically):
                 </span>
-                <div className="flex flex-wrap gap-1.5 mb-2">
+                {recentCategories.length > 0 && (
+            <div className="flex items-center flex-wrap gap-1.5 mb-2 pb-2 border-b border-slate-100">
+              <span className="text-[10px] font-bold text-slate-400 uppercase mr-0.5">Recent:</span>
+              {recentCategories.map((cat) => {
+                const active = selectedCategoryId === cat.id;
+                return (
+                  <button
+                    key={`recent-${cat.id}`}
+                    type="button"
+                    onClick={() => handleSelectCategory(cat)}
+                    className={`text-[11px] px-2.5 py-1 rounded-lg font-semibold transition border ${
+                      active
+                        ? "bg-blue-600 border-blue-600 text-white shadow-xs"
+                        : "bg-blue-50/70 border-blue-200 text-blue-800 hover:bg-blue-100"
+                    }`}
+                  >
+                    {cat.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-1.5 mb-2">
                   {[12, 15, 18, 20, 22, 25, 30].map((pct) => (
                     <button
                       key={pct}
@@ -1331,6 +1459,7 @@ export default function AuditForm({
                   <span className="absolute left-3 top-2 text-slate-400 text-sm font-semibold">₹</span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     value={customCostInput}
                     onChange={(e) => setCustomCostInput(e.target.value)}
                     placeholder="e.g. 155"
@@ -1388,6 +1517,7 @@ export default function AuditForm({
                   <span className="absolute left-2.5 top-1.5 text-slate-400 text-xs">₹</span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     value={customDiscountPrice}
                     onChange={(e) => setCustomDiscountPrice(e.target.value)}
                     placeholder={String(mrpNum)}
@@ -1579,6 +1709,17 @@ export default function AuditForm({
             className="w-full text-xs border border-slate-300 rounded-xl p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
           />
         </div>
+
+        {/* Duplicate SKU Today Notice */}
+        {isDuplicateSkuToday && currentStore && (
+          <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 flex items-center space-x-2 text-[11px] text-amber-900 font-semibold">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              You already logged <strong>{selectedBrand}</strong> ({packSize || customPackSize} {unit}) at{" "}
+              <strong>{currentStore.name}</strong> today. Tap below only if adding another entry.
+            </span>
+          </div>
+        )}
 
         {/* SUBMIT BUTTONS */}
         <div className="space-y-2">

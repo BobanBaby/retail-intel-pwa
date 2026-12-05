@@ -663,6 +663,49 @@ export function deleteAudit(id: string): AuditRecord[] {
   return updated;
 }
 
+export async function updateAuditOnNetwork(
+  auditId: string,
+  patch: Partial<Pick<AuditRecord, "mrp" | "shelfFacings" | "shelfPosition" | "turnoverSpeed" | "notes">>,
+  repName?: string
+): Promise<{ success: boolean; audits: AuditRecord[] }> {
+  const local = getAudits().map((a) => {
+    if (a.id !== auditId) return a;
+    const nextMrp = patch.mrp !== undefined && patch.mrp > 0 ? patch.mrp : a.mrp;
+    const nextCustomerPrice = a.customerPrice === a.mrp ? nextMrp : a.customerPrice;
+    const nextMarginPct =
+      a.retailerCost > 0 && nextMrp > 0
+        ? parseFloat((((nextMrp - a.retailerCost) / nextMrp) * 100).toFixed(2))
+        : a.retailerMarginPct;
+
+    return {
+      ...a,
+      mrp: nextMrp,
+      customerPrice: nextCustomerPrice,
+      retailerMarginPct: nextMarginPct,
+      shelfFacings: patch.shelfFacings !== undefined ? patch.shelfFacings : a.shelfFacings,
+      shelfPosition: patch.shelfPosition !== undefined ? patch.shelfPosition : a.shelfPosition,
+      turnoverSpeed: patch.turnoverSpeed !== undefined ? patch.turnoverSpeed : a.turnoverSpeed,
+      notes: patch.notes !== undefined ? patch.notes : a.notes,
+    };
+  });
+
+  if (typeof window !== "undefined") {
+    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(local));
+  }
+
+  try {
+    await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "update_audit", auditId, patch, repName }),
+    });
+  } catch (err) {
+    console.warn("updateAuditOnNetwork failed on server:", err);
+  }
+
+  return { success: true, audits: local };
+}
+
 // Push local records to Central Repo and pull authorized scope
 export async function syncWithCentralRepo(
   repName?: string,

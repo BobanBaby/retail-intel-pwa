@@ -130,6 +130,8 @@ export default function AdminPage() {
   const [selectedDistrict, setSelectedDistrict] = useState<string>("All");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchTerm, setSearchTerm] = useState("");
+  const [dateFilter, setDateFilter] = useState<"all" | "today" | "yesterday" | "7days">("all");
+  const [photosOnly, setPhotosOnly] = useState<boolean>(false);
 
   // Pagination for Central Audit Data Grid
   const [auditPage, setAuditPage] = useState<number>(1);
@@ -686,7 +688,26 @@ export default function AdminPage() {
         a.brand.toLowerCase().includes(searchTerm.toLowerCase()) ||
         a.area.toLowerCase().includes(searchTerm.toLowerCase()) ||
         a.repName.toLowerCase().includes(searchTerm.toLowerCase());
-      return matchRep && matchDistrict && matchCategory && matchSearch;
+      const matchPhoto = !photosOnly || Boolean(a.photoData);
+
+      let matchDate = true;
+      if (dateFilter !== "all" && a.createdAt) {
+        const auditDate = new Date(a.createdAt);
+        const now = new Date();
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const auditTime = auditDate.getTime();
+        if (dateFilter === "today") {
+          matchDate = auditTime >= startOfToday;
+        } else if (dateFilter === "yesterday") {
+          const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+          matchDate = auditTime >= startOfYesterday && auditTime < startOfToday;
+        } else if (dateFilter === "7days") {
+          const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+          matchDate = auditTime >= sevenDaysAgo;
+        }
+      }
+
+      return matchRep && matchDistrict && matchCategory && matchSearch && matchPhoto && matchDate;
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
@@ -1560,19 +1581,67 @@ export default function AdminPage() {
 
                 {(selectedRep !== "All" ||
                   selectedDistrict !== "All" ||
-                  selectedCategory !== "All") && (
+                  selectedCategory !== "All" ||
+                  dateFilter !== "all" ||
+                  photosOnly) && (
                   <button
                     onClick={() => {
                       setSelectedRep("All");
                       setSelectedDistrict("All");
                       setSelectedCategory("All");
                       setSearchTerm("");
+                      setDateFilter("all");
+                      setPhotosOnly(false);
                     }}
                     className="text-xs text-blue-600 font-semibold hover:underline"
                   >
                     Clear Filters
                   </button>
                 )}
+              </div>
+
+              {/* Quick Date & Photo Filter Pills */}
+              <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                {(
+                  [
+                    { id: "all", label: "All Dates" },
+                    { id: "today", label: "Today" },
+                    { id: "yesterday", label: "Yesterday" },
+                    { id: "7days", label: "Last 7 Days" },
+                  ] as const
+                ).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setDateFilter(d.id);
+                      setAuditPage(1);
+                    }}
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition ${
+                      dateFilter === d.id
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotosOnly(!photosOnly);
+                    setAuditPage(1);
+                  }}
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition flex items-center space-x-1 ml-auto ${
+                    photosOnly
+                      ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                      : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <Camera className="w-3 h-3" />
+                  <span>Photos Only</span>
+                </button>
               </div>
 
               {/* Filter Bar */}

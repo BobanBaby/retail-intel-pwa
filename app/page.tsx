@@ -22,6 +22,7 @@ import {
   getCustomBrands,
   saveCustomBrand,
   getAllowRepAddCategory,
+  updateAuditOnNetwork,
 } from "@/lib/storage";
 import { UserCheck, Sparkles, ArrowRight, ShieldCheck, Smartphone, RefreshCw } from "lucide-react";
 
@@ -199,6 +200,16 @@ export default function Home() {
     }
   };
 
+  const handleUpdateAudit = async (
+    id: string,
+    patch: Partial<Pick<AuditRecord, "mrp" | "shelfFacings" | "shelfPosition" | "notes">>
+  ) => {
+    const res = await updateAuditOnNetwork(id, patch, repName);
+    setAllAudits(res.audits);
+    setSyncToast("Audit updated!");
+    setTimeout(() => setSyncToast(null), 2000);
+  };
+
   const handleSyncComplete = async () => {
     const res = await syncWithCentralRepo(repName, false);
     setAllAudits(res.audits);
@@ -341,7 +352,11 @@ export default function Home() {
 
         {/* Rep ONLY sees their own audits in Audit Log */}
         {currentTab === "list" && (
-          <AuditList audits={myAudits} onDeleteAudit={handleDeleteAudit} />
+          <AuditList
+            audits={myAudits}
+            onDeleteAudit={handleDeleteAudit}
+            onUpdateAudit={handleUpdateAudit}
+          />
         )}
 
         {/* Rep ONLY sees their own beat metrics (Leaderboard hidden from sales reps) */}
