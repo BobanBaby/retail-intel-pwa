@@ -99,14 +99,45 @@ export default function AuditForm({
   allAudits = [],
   allowRepAddCategory = false,
 }: AuditFormProps) {
-  // Store Selection State
-  const [selectedStoreId, setSelectedStoreId] = useState<string>(
-    preselectedStoreId || stores[0]?.id || ""
-  );
+  // Store Selection State — remembers the last selected/visited shop per rep
+  const lastStoreKey = `fieldintel_last_store_${(repName || "default").trim().toLowerCase()}`;
+
+  const resolvePreferredStoreId = (): string => {
+    if (preselectedStoreId && stores.some((s) => s.id === preselectedStoreId)) {
+      return preselectedStoreId;
+    }
+    if (typeof window !== "undefined") {
+      const savedId = localStorage.getItem(lastStoreKey);
+      if (savedId && stores.some((s) => s.id === savedId)) {
+        return savedId;
+      }
+    }
+    // Fallback to the store from the rep's most recent audit
+    if (allAudits.length > 0 && stores.length > 0) {
+      const sortedAudits = [...allAudits].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      for (const aud of sortedAudits) {
+        if (aud.storeId && stores.some((s) => s.id === aud.storeId)) {
+          return aud.storeId;
+        }
+      }
+    }
+    return stores[0]?.id || "";
+  };
+
+  const [selectedStoreId, setSelectedStoreId] = useState<string>(() => resolvePreferredStoreId());
+
+  const selectStore = (storeId: string) => {
+    setSelectedStoreId(storeId);
+    if (typeof window !== "undefined" && storeId) {
+      localStorage.setItem(lastStoreKey, storeId);
+    }
+  };
 
   useEffect(() => {
     if (preselectedStoreId) {
-      setSelectedStoreId(preselectedStoreId);
+      selectStore(preselectedStoreId);
     }
   }, [preselectedStoreId]);
 
@@ -130,10 +161,15 @@ export default function AuditForm({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!selectedStoreId && stores.length > 0) {
-      setSelectedStoreId(stores[0].id);
+    if (stores.length === 0) return;
+    const isCurrentValid = selectedStoreId && stores.some((s) => s.id === selectedStoreId);
+    if (!isCurrentValid) {
+      const preferred = resolvePreferredStoreId();
+      if (preferred) {
+        setSelectedStoreId(preferred);
+      }
     }
-  }, [stores, selectedStoreId]);
+  }, [stores, allAudits, selectedStoreId, lastStoreKey]);
 
   // Available unique districts from registered stores
   const availableDistricts = useMemo(() => {
@@ -216,10 +252,25 @@ export default function AuditForm({
             : 999999;
         return distA - distB;
       });
+    } else if (!q) {
+      // Surface currently/last selected shop first, then most recently audited/added shops
+      const lastAuditTimeByStore = new Map<string, number>();
+      allAudits.forEach((a) => {
+        const t = new Date(a.createdAt).getTime();
+        const prev = lastAuditTimeByStore.get(a.storeId) || 0;
+        if (t > prev) lastAuditTimeByStore.set(a.storeId, t);
+      });
+      list = [...list].sort((a, b) => {
+        if (a.id === selectedStoreId) return -1;
+        if (b.id === selectedStoreId) return 1;
+        const tA = lastAuditTimeByStore.get(a.id) || (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+        const tB = lastAuditTimeByStore.get(b.id) || (b.createdAt ? new Date(b.createdAt).getTime() : 0);
+        return tB - tA;
+      });
     }
 
     return list;
-  }, [stores, storeSearchQuery, searchDistrict, searchChannel, sortByProximity, userLocation]);
+  }, [stores, storeSearchQuery, searchDistrict, searchChannel, sortByProximity, userLocation, allAudits, selectedStoreId]);
 
   // Dynamically build categories combining built-in categories, custom categories, custom brands, and audits
   const availableCategories = useMemo(() => {
@@ -586,7 +637,7 @@ export default function AuditForm({
       createdAt: new Date().toISOString(),
     };
     onAddStore(newStore);
-    setSelectedStoreId(newStore.id);
+    selectStore(newStore.id);
     setShowNewStoreModal(false);
     setShowStoreSearchModal(false);
     setNewStoreName("");
@@ -675,6 +726,9 @@ export default function AuditForm({
         });
       }
     }
+
+    // Persist this store as the rep's last visited shop
+    selectStore(currentStore.id);
 
     setSubmittedSuccess(true);
     setPhotoData(null);
@@ -1632,7 +1686,7 @@ export default function AuditForm({
                         key={s.id}
                         type="button"
                         onClick={() => {
-                          setSelectedStoreId(s.id);
+                          selectStore(s.id);
                           setShowStoreSearchModal(false);
                         }}
                         className={`w-full text-left p-3 rounded-xl transition flex items-center justify-between border ${
