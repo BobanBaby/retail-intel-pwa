@@ -1354,10 +1354,21 @@ export default function AdminPage() {
                         >
                           <td className="py-2.5">
                             <div className="flex items-center space-x-2">
-                              <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center">
+                              <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold flex items-center justify-center shrink-0">
                                 {idx + 1}
                               </span>
                               <span className="font-bold text-slate-900">{rep.repName}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTargetMergeRep("");
+                                  setMergeRepModal({ sourceRep: rep.repName, auditsCount: rep.auditsCount });
+                                }}
+                                className="text-slate-300 hover:text-blue-600 p-0.5 rounded transition"
+                                title="Edit / rename this sales rep (e.g. replace employee ID with full name)"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                              </button>
                             </div>
                           </td>
                           <td className="py-2.5 text-center font-black text-blue-600">
@@ -1386,14 +1397,13 @@ export default function AdminPage() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const otherRep = repPerformance.find((r) => r.repName !== rep.repName)?.repName || "";
-                                  setTargetMergeRep(otherRep || rep.repName);
+                                  setTargetMergeRep("");
                                   setMergeRepModal({ sourceRep: rep.repName, auditsCount: rep.auditsCount });
                                 }}
                                 className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition"
-                                title="Merge or rename this sales rep across all audits"
+                                title="Edit name or merge this sales rep across all audits"
                               >
-                                Merge
+                                Edit / Merge
                               </button>
                             </div>
                           </td>
@@ -3344,15 +3354,33 @@ export default function AdminPage() {
             <form onSubmit={handleExecuteMergeRep} className="p-4 space-y-3">
               <div>
                 <span className="text-[10px] text-slate-400 font-semibold block uppercase">
-                  Current / Wrong Rep Entry:
+                  Current Rep Name / Employee ID:
                 </span>
                 <span className="text-xs font-bold text-rose-600">{mergeRepModal.sourceRep}</span>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Enter Corrected Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={targetMergeRep}
+                  onChange={(e) => setTargetMergeRep(e.target.value)}
+                  placeholder="e.g. Arun Kumar (replaces employee ID)"
+                  className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Future audits from this employee ID will also automatically use this corrected name.
+                </p>
               </div>
 
               {repPerformance.length > 1 && (
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
-                    Quick Pick Existing Rep:
+                    Or Merge Into an Existing Rep:
                   </label>
                   <select
                     value={
@@ -3367,6 +3395,7 @@ export default function AdminPage() {
                     }}
                     className="w-full text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-hidden"
                   >
+                    <option value="__custom__">-- Select existing rep (optional) --</option>
                     {repPerformance
                       .filter((r) => r.repName !== mergeRepModal.sourceRep)
                       .map((r) => (
@@ -3374,24 +3403,9 @@ export default function AdminPage() {
                           {r.repName} ({r.auditsCount} audits)
                         </option>
                       ))}
-                    <option value="__custom__">Type custom / corrected name below...</option>
                   </select>
                 </div>
               )}
-
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Target Rep Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={targetMergeRep}
-                  onChange={(e) => setTargetMergeRep(e.target.value)}
-                  placeholder="Enter exact sales rep name"
-                  className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-hidden"
-                />
-              </div>
 
               <div className="pt-2 flex items-center justify-end space-x-2">
                 <button
@@ -3404,9 +3418,9 @@ export default function AdminPage() {
                 <button
                   type="submit"
                   disabled={isMergingRep || !targetMergeRep.trim()}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs"
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 rounded-lg shadow-xs"
                 >
-                  {isMergingRep ? "Merging..." : "Merge & Update"}
+                  {isMergingRep ? "Saving..." : "Save / Merge Name"}
                 </button>
               </div>
             </form>

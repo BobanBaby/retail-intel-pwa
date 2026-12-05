@@ -14,6 +14,7 @@ export interface CentralData {
   customBrands?: CustomBrandEntry[];
   adminPin?: string;
   allowRepAddCategory?: boolean;
+  repAliases?: Record<string, string>;
   lastUpdated: string;
 }
 
@@ -374,10 +375,22 @@ export async function mergeRepAsync(
     return s;
   });
 
+  // Persist alias mapping so future audits from the same rep device auto-resolve to the corrected name
+  const nextAliases: Record<string, string> = { ...(data.repAliases || {}) };
+  if (srcKey !== cleanTarget.toLowerCase()) {
+    nextAliases[srcKey] = cleanTarget;
+  }
+  Object.keys(nextAliases).forEach((k) => {
+    if (nextAliases[k].trim().toLowerCase() === srcKey) {
+      nextAliases[k] = cleanTarget;
+    }
+  });
+
   const updated: CentralData = {
     ...data,
     stores: updatedStores,
     audits: updatedAudits,
+    repAliases: nextAliases,
     lastUpdated: new Date().toISOString(),
   };
   await saveCentralDataAsync(updated);
@@ -454,6 +467,12 @@ export async function syncCentralDataAsync(
   const current = await getCentralDataAsync();
   const isRepCategoryAllowed = Boolean(current.allowRepAddCategory);
 
+  const repAliases = current.repAliases || {};
+  const resolveRepAlias = (name?: string) => {
+    if (!name) return name;
+    return repAliases[name.trim().toLowerCase()] || name;
+  };
+
   // 1. Merge Stores
   const storeMap = new Map<string, Store>();
   current.stores.forEach((s) => storeMap.set(s.id, s));
@@ -462,7 +481,10 @@ export async function syncCentralDataAsync(
     if (!storeMap.has(s.id)) {
       addedStoresCount++;
     }
-    storeMap.set(s.id, s);
+    storeMap.set(s.id, {
+      ...s,
+      addedByRep: resolveRepAlias(s.addedByRep) || s.addedByRep,
+    });
   });
 
   // 2. Merge Audits
@@ -473,7 +495,11 @@ export async function syncCentralDataAsync(
     if (!auditMap.has(a.id)) {
       addedAuditsCount++;
     }
-    auditMap.set(a.id, { ...a, synced: true });
+    auditMap.set(a.id, {
+      ...a,
+      repName: resolveRepAlias(a.repName) || a.repName,
+      synced: true,
+    });
   });
 
   // 3. Merge Custom Categories (Only allowed if admin or category creation is unlocked for reps)
