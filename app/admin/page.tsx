@@ -223,6 +223,18 @@ export default function AdminPage() {
   const [newStorePhone, setNewStorePhone] = useState("");
   const [newStorePincode, setNewStorePincode] = useState("");
 
+  // AI Executive Insights State (On-Demand)
+  const [aiInsights, setAiInsights] = useState<{
+    executiveSummary: string;
+    pricingAndMargin: string[];
+    territoryAndCoverage: string[];
+    retailerFeedback: string[];
+    recommendedActions: string[];
+  } | null>(null);
+  const [loadingAiInsights, setLoadingAiInsights] = useState(false);
+  const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
+  const [copiedInsights, setCopiedInsights] = useState(false);
+
   const loadAdminData = async () => {
     try {
       setSyncing(true);
@@ -926,6 +938,139 @@ export default function AdminPage() {
     }
   };
 
+  const handleGenerateAiInsights = async () => {
+    const scope = filteredAudits.length > 0 ? filteredAudits : audits;
+    if (scope.length === 0) {
+      setAiInsightsError("No audit records available yet to analyze.");
+      return;
+    }
+    setLoadingAiInsights(true);
+    setAiInsightsError(null);
+
+    try {
+      // Build compact aggregated summary (no images, minimal tokens)
+      const catStats: Record<string, { count: number; mrpSum: number; marginSum: number; marginN: number }> = {};
+      const brandStats: Record<string, { count: number; mrpSum: number; marginSum: number; marginN: number; facingsSum: number }> = {};
+      const channelStats: Record<string, number> = {};
+      const tagStats: Record<string, number> = {};
+      const sampleNotes: string[] = [];
+
+      scope.forEach((a) => {
+        const cat = a.category || "Uncategorized";
+        if (!catStats[cat]) catStats[cat] = { count: 0, mrpSum: 0, marginSum: 0, marginN: 0 };
+        catStats[cat].count += 1;
+        catStats[cat].mrpSum += a.mrp || 0;
+        if (a.retailerMarginPct > 0) {
+          catStats[cat].marginSum += a.retailerMarginPct;
+          catStats[cat].marginN += 1;
+        }
+
+        const br = a.brand || "Other";
+        if (!brandStats[br]) brandStats[br] = { count: 0, mrpSum: 0, marginSum: 0, marginN: 0, facingsSum: 0 };
+        brandStats[br].count += 1;
+        brandStats[br].mrpSum += a.mrp || 0;
+        brandStats[br].facingsSum += a.shelfFacings || 0;
+        if (a.retailerMarginPct > 0) {
+          brandStats[br].marginSum += a.retailerMarginPct;
+          brandStats[br].marginN += 1;
+        }
+
+        if (a.storeType) channelStats[a.storeType] = (channelStats[a.storeType] || 0) + 1;
+        (a.tags || []).forEach((t) => {
+          tagStats[t] = (tagStats[t] || 0) + 1;
+        });
+        if (a.notes && a.notes.trim() && sampleNotes.length < 8) {
+          sampleNotes.push(`${a.brand} (${a.district}): ${a.notes.trim().slice(0, 100)}`);
+        }
+      });
+
+      const uncoveredKerala = KERALA_DISTRICTS.filter(
+        (kd) => (districtStatsMap[kd]?.auditsCount || 0) === 0
+      );
+
+      const summary = {
+        totalAuditsAnalyzed: scope.length,
+        uniqueShops: new Set(scope.map((a) => a.storeId || a.storeName)).size,
+        keralaDistrictsCovered: `${keralaCoveredCount}/14`,
+        uncoveredKeralaDistricts: uncoveredKerala,
+        topDistricts: districtTable
+          .filter((d) => d.auditsCount > 0)
+          .slice(0, 8)
+          .map((d) => ({ district: d.district, audits: d.auditsCount, shops: d.storesCount, avgMarginPct: d.avgMargin })),
+        topCategories: Object.entries(catStats)
+          .sort((a, b) => b[1].count - a[1].count)
+          .slice(0, 8)
+          .map(([name, s]) => ({
+            category: name,
+            audits: s.count,
+            avgMrpINR: Math.round(s.mrpSum / s.count),
+            avgMarginPct: s.marginN > 0 ? (s.marginSum / s.marginN).toFixed(1) : "N/A",
+          })),
+        topCompetitorBrands: Object.entries(brandStats)
+          .sort((a, b) => b[1].count - a[1].count)
+          .slice(0, 10)
+          .map(([name, s]) => ({
+            brand: name,
+            audits: s.count,
+            avgMrpINR: Math.round(s.mrpSum / s.count),
+            avgFacings: (s.facingsSum / s.count).toFixed(1),
+            avgMarginPct: s.marginN > 0 ? (s.marginSum / s.marginN).toFixed(1) : "N/A",
+          })),
+        channelMix: channelStats,
+        topRetailerTags: Object.entries(tagStats)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 8),
+        sampleFieldNotes: sampleNotes,
+      };
+
+      const res = await fetch("/api/insights", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ summary }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.insights) {
+        setAiInsightsError(json.error || "Could not generate AI insights.");
+        return;
+      }
+      setAiInsights(json.insights);
+    } catch (err) {
+      console.error("AI insights error:", err);
+      setAiInsightsError("Network error while generating AI insights.");
+    } finally {
+      setLoadingAiInsights(false);
+    }
+  };
+
+  const handleCopyAiInsights = async () => {
+    if (!aiInsights) return;
+    const text = [
+      `*FieldIntel Kerala — AI Market Insights*`,
+      ``,
+      aiInsights.executiveSummary,
+      ``,
+      `*Pricing & Margin:*`,
+      ...(aiInsights.pricingAndMargin || []).map((x) => `• ${x}`),
+      ``,
+      `*Territory & Coverage:*`,
+      ...(aiInsights.territoryAndCoverage || []).map((x) => `• ${x}`),
+      ``,
+      `*Retailer Feedback:*`,
+      ...(aiInsights.retailerFeedback || []).map((x) => `• ${x}`),
+      ``,
+      `*Recommended Actions:*`,
+      ...(aiInsights.recommendedActions || []).map((x, i) => `${i + 1}. ${x}`),
+    ].join("\n");
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedInsights(true);
+      setTimeout(() => setCopiedInsights(false), 2500);
+    } catch {
+      alert(text);
+    }
+  };
+
   // Flattened brands for Master Catalog view
   const allCatalogBrands: Array<{
     brand: string;
@@ -1336,6 +1481,121 @@ export default function AdminPage() {
                   Market benchmark margin
                 </span>
               </div>
+            </div>
+
+            {/* AI EXECUTIVE INSIGHTS (EXPERIMENTAL) */}
+            <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-5 rounded-2xl border border-indigo-700/50 shadow-md">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                    <h2 className="text-sm font-extrabold uppercase tracking-wider">
+                      AI Executive Insights
+                    </h2>
+                    <span className="text-[10px] bg-amber-400/20 text-amber-200 border border-amber-400/40 px-2 py-0.5 rounded-full font-bold">
+                      Experimental
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Analyzes {filteredAudits.length > 0 ? filteredAudits.length : audits.length} audit records (prices, margins, Kerala coverage &amp; feedback) on demand.
+                  </p>
+                </div>
+
+                <div className="flex items-center space-x-2 shrink-0">
+                  {aiInsights && (
+                    <button
+                      type="button"
+                      onClick={handleCopyAiInsights}
+                      className="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white text-xs font-bold px-3 py-2 rounded-xl flex items-center space-x-1.5 transition"
+                    >
+                      {copiedInsights ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedInsights ? "Copied!" : "Copy Brief"}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleGenerateAiInsights}
+                    disabled={loadingAiInsights || audits.length === 0}
+                    className="bg-gradient-to-r from-blue-500 to-indigo-500 hover:from-blue-400 hover:to-indigo-400 disabled:opacity-50 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-sm flex items-center space-x-1.5 transition"
+                  >
+                    <Sparkles className={`w-3.5 h-3.5 ${loadingAiInsights ? "animate-spin" : ""}`} />
+                    <span>
+                      {loadingAiInsights
+                        ? "Analyzing Data..."
+                        : aiInsights
+                        ? "Refresh AI Insights"
+                        : "Generate AI Insights"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {aiInsightsError && (
+                <div className="mt-3 bg-rose-500/20 border border-rose-400/40 text-rose-100 text-xs font-semibold px-3 py-2 rounded-xl">
+                  {aiInsightsError}
+                </div>
+              )}
+
+              {aiInsights && (
+                <div className="mt-4 space-y-3">
+                  <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 text-xs text-slate-100 leading-relaxed">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 block mb-1">
+                      Executive Summary
+                    </span>
+                    {aiInsights.executiveSummary}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-3.5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-emerald-300 mb-2">
+                        Pricing &amp; Trade Margin
+                      </h3>
+                      <ul className="space-y-1.5 text-slate-200 list-disc pl-4">
+                        {(aiInsights.pricingAndMargin || []).map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-3.5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-blue-300 mb-2">
+                        Kerala Territory &amp; Coverage
+                      </h3>
+                      <ul className="space-y-1.5 text-slate-200 list-disc pl-4">
+                        {(aiInsights.territoryAndCoverage || []).map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-3.5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-amber-300 mb-2">
+                        Retailer Feedback &amp; Demand
+                      </h3>
+                      <ul className="space-y-1.5 text-slate-200 list-disc pl-4">
+                        {(aiInsights.retailerFeedback || []).map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="bg-white/5 border border-white/10 rounded-xl p-3.5">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-indigo-300 mb-2">
+                        Recommended Next Actions
+                      </h3>
+                      <ol className="space-y-1.5 text-slate-200 list-decimal pl-4">
+                        {(aiInsights.recommendedActions || []).map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Rep Performance & District Coverage */}
