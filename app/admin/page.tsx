@@ -235,6 +235,9 @@ export default function AdminPage() {
   const [aiInsightsMeta, setAiInsightsMeta] = useState<{ generatedAt: string; auditCount: number } | null>(null);
   const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
   const [copiedInsights, setCopiedInsights] = useState(false);
+  const [aiQuestion, setAiQuestion] = useState("");
+  const [aiAnswer, setAiAnswer] = useState<string | null>(null);
+  const [loadingAiQuestion, setLoadingAiQuestion] = useState(false);
 
   const loadAdminData = async () => {
     try {
@@ -963,6 +966,105 @@ export default function AdminPage() {
     }
   };
 
+  const buildCompactAuditSummary = (scope: AuditRecord[], includeRecentRows: boolean = false) => {
+    const catStats: Record<string, { count: number; mrpSum: number; marginSum: number; marginN: number }> = {};
+    const brandStats: Record<string, { count: number; mrpSum: number; marginSum: number; marginN: number; facingsSum: number }> = {};
+    const channelStats: Record<string, number> = {};
+    const tagStats: Record<string, number> = {};
+    const sampleNotes: string[] = [];
+
+    scope.forEach((a) => {
+      const cat = a.category || "Uncategorized";
+      if (!catStats[cat]) catStats[cat] = { count: 0, mrpSum: 0, marginSum: 0, marginN: 0 };
+      catStats[cat].count += 1;
+      catStats[cat].mrpSum += a.mrp || 0;
+      if (a.retailerMarginPct > 0) {
+        catStats[cat].marginSum += a.retailerMarginPct;
+        catStats[cat].marginN += 1;
+      }
+
+      const br = a.brand || "Other";
+      if (!brandStats[br]) brandStats[br] = { count: 0, mrpSum: 0, marginSum: 0, marginN: 0, facingsSum: 0 };
+      brandStats[br].count += 1;
+      brandStats[br].mrpSum += a.mrp || 0;
+      brandStats[br].facingsSum += a.shelfFacings || 0;
+      if (a.retailerMarginPct > 0) {
+        brandStats[br].marginSum += a.retailerMarginPct;
+        brandStats[br].marginN += 1;
+      }
+
+      if (a.storeType) channelStats[a.storeType] = (channelStats[a.storeType] || 0) + 1;
+      (a.tags || []).forEach((t) => {
+        tagStats[t] = (tagStats[t] || 0) + 1;
+      });
+      if (a.notes && a.notes.trim() && sampleNotes.length < 8) {
+        sampleNotes.push(`${a.brand} (${a.district}): ${a.notes.trim().slice(0, 100)}`);
+      }
+    });
+
+    const uncoveredKerala = KERALA_DISTRICTS.filter(
+      (kd) => (districtStatsMap[kd]?.auditsCount || 0) === 0
+    );
+
+    return {
+      totalAuditsAnalyzed: scope.length,
+      uniqueShops: new Set(scope.map((a) => a.storeId || a.storeName)).size,
+      keralaDistrictsCovered: `${keralaCoveredCount}/14`,
+      uncoveredKeralaDistricts: uncoveredKerala,
+      repPerformance: repPerformance.slice(0, 15).map((r) => ({
+        rep: r.repName,
+        audits: r.auditsCount,
+        shops: r.uniqueStores,
+        districts: r.districtsList,
+      })),
+      topDistricts: districtTable
+        .filter((d) => d.auditsCount > 0)
+        .slice(0, 10)
+        .map((d) => ({ district: d.district, audits: d.auditsCount, shops: d.storesCount, avgMarginPct: d.avgMargin })),
+      topCategories: Object.entries(catStats)
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 12)
+        .map(([name, s]) => ({
+          category: name,
+          audits: s.count,
+          avgMrpINR: Math.round(s.mrpSum / s.count),
+          avgMarginPct: s.marginN > 0 ? (s.marginSum / s.marginN).toFixed(1) : "N/A",
+        })),
+      topCompetitorBrands: Object.entries(brandStats)
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 12)
+        .map(([name, s]) => ({
+          brand: name,
+          audits: s.count,
+          avgMrpINR: Math.round(s.mrpSum / s.count),
+          avgFacings: (s.facingsSum / s.count).toFixed(1),
+          avgMarginPct: s.marginN > 0 ? (s.marginSum / s.marginN).toFixed(1) : "N/A",
+        })),
+      channelMix: channelStats,
+      topRetailerTags: Object.entries(tagStats)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8),
+      sampleFieldNotes: sampleNotes,
+      ...(includeRecentRows
+        ? {
+            recentRecords: scope.slice(0, 60).map((a) => ({
+              shop: a.storeName,
+              dist: a.district,
+              cat: a.category,
+              brand: a.brand,
+              variant: a.variant,
+              size: `${a.packSize}${a.unit}`,
+              mrp: a.mrp,
+              cost: a.retailerCost,
+              marginPct: a.retailerMarginPct,
+              facings: a.shelfFacings,
+              rep: a.repName,
+            })),
+          }
+        : {}),
+    };
+  };
+
   const handleGenerateAiInsights = async () => {
     const scope = filteredAudits.length > 0 ? filteredAudits : audits;
     if (scope.length === 0) {
@@ -973,80 +1075,7 @@ export default function AdminPage() {
     setAiInsightsError(null);
 
     try {
-      // Build compact aggregated summary (no images, minimal tokens)
-      const catStats: Record<string, { count: number; mrpSum: number; marginSum: number; marginN: number }> = {};
-      const brandStats: Record<string, { count: number; mrpSum: number; marginSum: number; marginN: number; facingsSum: number }> = {};
-      const channelStats: Record<string, number> = {};
-      const tagStats: Record<string, number> = {};
-      const sampleNotes: string[] = [];
-
-      scope.forEach((a) => {
-        const cat = a.category || "Uncategorized";
-        if (!catStats[cat]) catStats[cat] = { count: 0, mrpSum: 0, marginSum: 0, marginN: 0 };
-        catStats[cat].count += 1;
-        catStats[cat].mrpSum += a.mrp || 0;
-        if (a.retailerMarginPct > 0) {
-          catStats[cat].marginSum += a.retailerMarginPct;
-          catStats[cat].marginN += 1;
-        }
-
-        const br = a.brand || "Other";
-        if (!brandStats[br]) brandStats[br] = { count: 0, mrpSum: 0, marginSum: 0, marginN: 0, facingsSum: 0 };
-        brandStats[br].count += 1;
-        brandStats[br].mrpSum += a.mrp || 0;
-        brandStats[br].facingsSum += a.shelfFacings || 0;
-        if (a.retailerMarginPct > 0) {
-          brandStats[br].marginSum += a.retailerMarginPct;
-          brandStats[br].marginN += 1;
-        }
-
-        if (a.storeType) channelStats[a.storeType] = (channelStats[a.storeType] || 0) + 1;
-        (a.tags || []).forEach((t) => {
-          tagStats[t] = (tagStats[t] || 0) + 1;
-        });
-        if (a.notes && a.notes.trim() && sampleNotes.length < 8) {
-          sampleNotes.push(`${a.brand} (${a.district}): ${a.notes.trim().slice(0, 100)}`);
-        }
-      });
-
-      const uncoveredKerala = KERALA_DISTRICTS.filter(
-        (kd) => (districtStatsMap[kd]?.auditsCount || 0) === 0
-      );
-
-      const summary = {
-        totalAuditsAnalyzed: scope.length,
-        uniqueShops: new Set(scope.map((a) => a.storeId || a.storeName)).size,
-        keralaDistrictsCovered: `${keralaCoveredCount}/14`,
-        uncoveredKeralaDistricts: uncoveredKerala,
-        topDistricts: districtTable
-          .filter((d) => d.auditsCount > 0)
-          .slice(0, 8)
-          .map((d) => ({ district: d.district, audits: d.auditsCount, shops: d.storesCount, avgMarginPct: d.avgMargin })),
-        topCategories: Object.entries(catStats)
-          .sort((a, b) => b[1].count - a[1].count)
-          .slice(0, 8)
-          .map(([name, s]) => ({
-            category: name,
-            audits: s.count,
-            avgMrpINR: Math.round(s.mrpSum / s.count),
-            avgMarginPct: s.marginN > 0 ? (s.marginSum / s.marginN).toFixed(1) : "N/A",
-          })),
-        topCompetitorBrands: Object.entries(brandStats)
-          .sort((a, b) => b[1].count - a[1].count)
-          .slice(0, 10)
-          .map(([name, s]) => ({
-            brand: name,
-            audits: s.count,
-            avgMrpINR: Math.round(s.mrpSum / s.count),
-            avgFacings: (s.facingsSum / s.count).toFixed(1),
-            avgMarginPct: s.marginN > 0 ? (s.marginSum / s.marginN).toFixed(1) : "N/A",
-          })),
-        channelMix: channelStats,
-        topRetailerTags: Object.entries(tagStats)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 8),
-        sampleFieldNotes: sampleNotes,
-      };
+      const summary = buildCompactAuditSummary(scope, false);
 
       const res = await fetch("/api/insights", {
         method: "POST",
@@ -1104,6 +1133,41 @@ export default function AdminPage() {
       setTimeout(() => setCopiedInsights(false), 2500);
     } catch {
       alert(text);
+    }
+  };
+
+  const handleAskAiQuestion = async (e?: React.FormEvent, presetQuestion?: string) => {
+    if (e) e.preventDefault();
+    const q = (presetQuestion ?? aiQuestion).trim();
+    if (!q) return;
+    if (presetQuestion) setAiQuestion(presetQuestion);
+
+    const scope = filteredAudits.length > 0 ? filteredAudits : audits;
+    if (scope.length === 0) {
+      setAiInsightsError("No audit records available yet to query.");
+      return;
+    }
+
+    setLoadingAiQuestion(true);
+    setAiInsightsError(null);
+    try {
+      const summary = buildCompactAuditSummary(scope, true);
+      const res = await fetch("/api/insights", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ summary, question: q }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.answer) {
+        setAiInsightsError(json.error || "Could not answer your question.");
+        return;
+      }
+      setAiAnswer(json.answer);
+    } catch (err) {
+      console.error("AI Q&A error:", err);
+      setAiInsightsError("Network error while asking AI.");
+    } finally {
+      setLoadingAiQuestion(false);
     }
   };
 
@@ -1634,6 +1698,68 @@ export default function AdminPage() {
                   </div>
                 </div>
               )}
+
+              {/* Ask AI About Collected Data */}
+              <div className="mt-4 pt-4 border-t border-white/15">
+                <form onSubmit={(e) => handleAskAiQuestion(e)} className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={aiQuestion}
+                      onChange={(e) => setAiQuestion(e.target.value)}
+                      placeholder="Ask AI anything about your collected data (e.g. 'Which brand gives highest margin in Palakkad?')..."
+                      className="w-full text-xs bg-slate-950/70 border border-white/20 rounded-xl pl-8 pr-3 py-2 text-white placeholder-slate-400 focus:ring-2 focus:ring-blue-400 focus:outline-hidden"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loadingAiQuestion || !aiQuestion.trim() || audits.length === 0}
+                    className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition shrink-0 flex items-center justify-center space-x-1.5"
+                  >
+                    <Sparkles className={`w-3.5 h-3.5 ${loadingAiQuestion ? "animate-spin" : ""}`} />
+                    <span>{loadingAiQuestion ? "Thinking..." : "Ask AI"}</span>
+                  </button>
+                </form>
+
+                {/* Quick Question Chips */}
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[
+                    "Which brand has the highest margin?",
+                    "Which Kerala districts are uncovered?",
+                    "Summarize retailer feedback & stockouts",
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handleAskAiQuestion(undefined, preset)}
+                      disabled={loadingAiQuestion || audits.length === 0}
+                      className="text-[10px] bg-white/10 hover:bg-white/20 border border-white/15 text-slate-200 px-2.5 py-1 rounded-full transition"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+
+                {aiAnswer && (
+                  <div className="mt-3 bg-emerald-950/60 border border-emerald-500/40 rounded-xl p-3.5 text-xs text-slate-100 leading-relaxed relative">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                        AI Answer (Based on Collected Data)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAiAnswer(null)}
+                        className="text-slate-400 hover:text-white p-0.5"
+                        title="Clear answer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="whitespace-pre-line">{aiAnswer}</p>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Rep Performance & District Coverage */}

@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { summary } = body as { summary?: unknown };
+    const { summary, question } = body as { summary?: unknown; question?: string };
 
     if (!summary) {
       return NextResponse.json(
@@ -26,7 +26,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const prompt = `You are a Senior FMCG Retail Strategy Analyst advising management for a hair-care & personal-care brand launching across Kerala, India.
+    const isQuestionMode = Boolean(question && question.trim());
+
+    const prompt = isQuestionMode
+      ? `You are a Senior FMCG Retail Data Analyst for a hair-care & personal-care brand in Kerala, India.
+Answer the Admin's question strictly using ONLY the collected audit & store data provided below. If the data does not contain the answer, say so clearly without guessing. Keep the answer concise, structured, and use ₹ for Indian Rupees.
+
+Collected Data Summary:
+${JSON.stringify(summary)}
+
+Admin Question:
+"${question!.trim()}"
+
+Return ONLY valid JSON:
+{
+  "answer": string (clear, factual answer using bullet points or short paragraphs where helpful)
+}`
+      : `You are a Senior FMCG Retail Strategy Analyst advising management for a hair-care & personal-care brand launching across Kerala, India.
 Analyze the following aggregated competitor field-audit data collected by sales reps across Kerala and produce actionable executive insights.
 
 Data Summary:
@@ -77,6 +93,14 @@ Return ONLY valid JSON with these exact keys:
       .trim();
 
     const parsed = JSON.parse(cleaned);
+
+    if (isQuestionMode) {
+      return NextResponse.json({
+        success: true,
+        answer: parsed.answer || "No answer generated.",
+      });
+    }
+
     const totalCount =
       typeof (summary as { totalAuditsAnalyzed?: number })?.totalAuditsAnalyzed === "number"
         ? (summary as { totalAuditsAnalyzed: number }).totalAuditsAnalyzed
