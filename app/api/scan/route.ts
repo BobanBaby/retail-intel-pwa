@@ -36,24 +36,39 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { mode, imageBase64, categories = [] } = body as {
+    const { mode, imageBase64, images, categories = [] } = body as {
       mode?: "store" | "sku";
       imageBase64?: string;
+      images?: string[];
       categories?: string[];
     };
 
-    if (!imageBase64 || (mode !== "store" && mode !== "sku")) {
+    const rawImages = Array.isArray(images) && images.length > 0
+      ? images.slice(0, 3)
+      : imageBase64
+      ? [imageBase64]
+      : [];
+
+    if (rawImages.length === 0 || (mode !== "store" && mode !== "sku")) {
       return NextResponse.json(
-        { success: false, error: "Valid mode ('store' or 'sku') and imageBase64 are required." },
+        { success: false, error: "Valid mode ('store' or 'sku') and at least one image are required." },
         { status: 400 }
       );
     }
 
-    const { mimeType, data } = extractMimeAndBase64(imageBase64);
+    const imageParts = rawImages.map((img) => {
+      const { mimeType, data } = extractMimeAndBase64(img);
+      return {
+        inline_data: {
+          mime_type: mimeType,
+          data,
+        },
+      };
+    });
 
     const prompt =
       mode === "store"
-        ? `You are reading a photo of a retail shop signboard, visiting card, or store bill in Kerala, India.
+        ? `You are reading photo(s) of a retail shop signboard, visiting card, or store bill in Kerala, India.
 Extract the shop details as JSON with these exact keys:
 {
   "name": string (shop / store name, empty string if unclear),
@@ -64,15 +79,15 @@ Extract the shop details as JSON with these exact keys:
   "area": string (street, town, junction, or locality name if visible, else "")
 }
 Return ONLY valid JSON.`
-        : `You are reading a photo of an FMCG personal-care / hair-care product bottle, packet, or price tag in India.
-Extract the product details as JSON with these exact keys:
+        : `You are reading ${rawImages.length > 1 ? `${rawImages.length} photos of the SAME` : "a photo of an"} FMCG personal-care / hair-care product bottle, packet, or price tag in India (e.g., front label and/or back MRP sticker).
+Combine details visible across all provided photos and extract the product details as JSON with these exact keys:
 {
   "category": string (pick the closest match from ${JSON.stringify(categories)} if applicable, else ""),
   "brand": string (brand name, e.g. "Indulekha", "Himalaya", "Kesh King", "Ustraa", "Head & Shoulders", "Mamaearth", etc.),
   "variant": string (specific product / formulation name, e.g. "Bringha Hair Oil", "Anti-Dandruff Shampoo"),
   "packSize": number or null (numeric net quantity/volume, e.g. 100, 200, 50),
   "unit": one of ${JSON.stringify(UNITS)} (default "ml" for liquids/oils/shampoos, "gm" for creams/powders),
-  "mrp": number or null (Printed MRP in INR ₹ if visible on label/sticker, e.g. 199, 432, else null)
+  "mrp": number or null (Printed MRP in INR ₹ if visible on any label/sticker, e.g. 199, 432, else null)
 }
 Return ONLY valid JSON.`;
 
@@ -86,15 +101,7 @@ Return ONLY valid JSON.`;
         body: JSON.stringify({
           contents: [
             {
-              parts: [
-                { text: prompt },
-                {
-                  inline_data: {
-                    mime_type: mimeType,
-                    data,
-                  },
-                },
-              ],
+              parts: [{ text: prompt }, ...imageParts],
             },
           ],
           generationConfig: {

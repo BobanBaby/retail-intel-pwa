@@ -516,6 +516,7 @@ export default function AuditForm({
   const [photoData, setPhotoData] = useState<string | null>(null);
   const [compressingPhoto, setCompressingPhoto] = useState(false);
   const [scanningSku, setScanningSku] = useState(false);
+  const [skuScanPhotos, setSkuScanPhotos] = useState<string[]>([]);
   const [skuScanStatus, setSkuScanStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [scanningStore, setScanningStore] = useState(false);
   const [storeScanStatus, setStoreScanStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -630,22 +631,18 @@ export default function AuditForm({
     }
   };
 
-  // AI Vision Scan 1: Scan Product Packet / Bottle to auto-fill Category, Brand, Variant, Size, MRP
-  const handleScanSkuImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // AI Vision Scan 1: Scan 1–3 Product Photos (e.g., Front Label + Back MRP Sticker)
+  const runSkuScanWithPhotos = async (photosToScan: string[]) => {
+    if (photosToScan.length === 0) return;
     setSkuScanStatus(null);
     setScanningSku(true);
     try {
-      const compressedBase64 = await compressImage(file);
-      setPhotoData(compressedBase64);
-
       const res = await fetch("/api/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "sku",
-          imageBase64: compressedBase64,
+          images: photosToScan,
           categories: availableCategories.map((c) => c.name),
         }),
       });
@@ -668,7 +665,7 @@ export default function AuditForm({
       };
 
       // 1. Match Category
-      let matchedCat = d.category
+      const matchedCat = d.category
         ? availableCategories.find(
             (c) => c.name.trim().toLowerCase() === d.category!.trim().toLowerCase()
           )
@@ -715,12 +712,12 @@ export default function AuditForm({
         d.brand || "Brand",
         d.variant || "",
         d.packSize ? `${d.packSize}${d.unit || "ml"}` : "",
-        d.mrp ? `MRP ₹${Math.round(d.mrp)}` : "",
+        d.mrp ? `MRP ₹${Math.round(d.mrp)}` : "MRP not visible (add back photo or type)",
       ].filter(Boolean);
 
       setSkuScanStatus({
         type: "success",
-        text: `Auto-filled: ${summaryParts.join(" • ")} — Please verify before saving.`,
+        text: `Auto-filled (${photosToScan.length} photo${photosToScan.length > 1 ? "s" : ""}): ${summaryParts.join(" • ")}`,
       });
     } catch (err) {
       console.error("SKU scan error", err);
@@ -730,6 +727,25 @@ export default function AuditForm({
       });
     } finally {
       setScanningSku(false);
+    }
+  };
+
+  const handleScanSkuImage = async (e: React.ChangeEvent<HTMLInputElement>, append: boolean = false) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setScanningSku(true);
+    try {
+      const compressedList = await Promise.all(files.slice(0, 3).map((f) => compressImage(f)));
+      const nextPhotos = (append ? [...skuScanPhotos, ...compressedList] : compressedList).slice(0, 3);
+      setSkuScanPhotos(nextPhotos);
+      if (nextPhotos[0]) {
+        setPhotoData(nextPhotos[0]);
+      }
+      await runSkuScanWithPhotos(nextPhotos);
+    } catch (err) {
+      console.error("Photo compression error", err);
+      setScanningSku(false);
+    } finally {
       e.target.value = "";
     }
   };
@@ -925,6 +941,8 @@ export default function AuditForm({
     );
     setSubmittedSuccess(true);
     setPhotoData(null);
+    setSkuScanPhotos([]);
+    setSkuScanStatus(null);
     setSelectedTags([]);
     setNotes("");
 
@@ -1047,16 +1065,65 @@ export default function AuditForm({
               }`}
             >
               <Camera className="w-4 h-4" />
-              <span>{scanningSku ? "Scanning..." : "Scan Item"}</span>
+              <span>{scanningSku ? "Scanning..." : skuScanPhotos.length > 0 ? "Rescan" : "Scan Item"}</span>
               <input
                 type="file"
                 accept="image/*"
-                onChange={handleScanSkuImage}
+                multiple
+                onChange={(e) => handleScanSkuImage(e, false)}
                 disabled={scanningSku}
                 className="hidden"
               />
             </label>
           </div>
+
+          {/* Multi-Photo Thumbnails + Add Back / MRP Photo */}
+          {skuScanPhotos.length > 0 && (
+            <div className="mt-2.5 flex items-center flex-wrap gap-2">
+              {skuScanPhotos.map((src, idx) => (
+                <div
+                  key={idx}
+                  className="relative w-12 h-12 rounded-lg overflow-hidden border border-white/40 bg-black/30 shrink-0"
+                >
+                  <img src={src} alt={`Scan ${idx + 1}`} className="w-full h-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const remaining = skuScanPhotos.filter((_, i) => i !== idx);
+                      setSkuScanPhotos(remaining);
+                      if (remaining.length > 0) {
+                        setPhotoData(remaining[0]);
+                      } else {
+                        setSkuScanStatus(null);
+                      }
+                    }}
+                    className="absolute top-0.5 right-0.5 bg-black/70 text-white rounded-full p-0.5"
+                    title="Remove photo"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+              {skuScanPhotos.length < 3 && (
+                <label
+                  className={`cursor-pointer bg-white/15 hover:bg-white/25 border border-dashed border-white/50 text-white text-[11px] font-bold px-2.5 py-2 rounded-lg flex items-center space-x-1 transition ${
+                    scanningSku ? "opacity-60 pointer-events-none" : ""
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Back / MRP Photo ({skuScanPhotos.length}/3)</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => handleScanSkuImage(e, true)}
+                    disabled={scanningSku}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+          )}
           {skuScanStatus && (
             <div
               className={`mt-2.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-xl ${
