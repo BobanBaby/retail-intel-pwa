@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { saveCentralAiInsightsAsync } from "@/lib/serverStorage";
 
 export async function POST(req: NextRequest) {
   try {
@@ -76,9 +77,18 @@ Return ONLY valid JSON with these exact keys:
       .trim();
 
     const parsed = JSON.parse(cleaned);
+    const totalCount =
+      typeof (summary as { totalAuditsAnalyzed?: number })?.totalAuditsAnalyzed === "number"
+        ? (summary as { totalAuditsAnalyzed: number }).totalAuditsAnalyzed
+        : 0;
+
+    const saved = await saveCentralAiInsightsAsync(parsed, totalCount);
+
     return NextResponse.json({
       success: true,
       insights: parsed,
+      generatedAt: saved.generatedAt,
+      auditCount: saved.auditCount,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to generate AI insights";

@@ -232,6 +232,7 @@ export default function AdminPage() {
     recommendedActions: string[];
   } | null>(null);
   const [loadingAiInsights, setLoadingAiInsights] = useState(false);
+  const [aiInsightsMeta, setAiInsightsMeta] = useState<{ generatedAt: string; auditCount: number } | null>(null);
   const [aiInsightsError, setAiInsightsError] = useState<string | null>(null);
   const [copiedInsights, setCopiedInsights] = useState(false);
 
@@ -257,6 +258,30 @@ export default function AdminPage() {
         }
         if (data.allowRepAddCategory !== undefined) {
           setAllowRepAddCategory(data.allowRepAddCategory);
+        }
+        if (data.aiInsights && data.aiInsights.data) {
+          setAiInsights(data.aiInsights.data);
+          setAiInsightsMeta({
+            generatedAt: data.aiInsights.generatedAt,
+            auditCount: data.aiInsights.auditCount,
+          });
+          if (typeof window !== "undefined") {
+            localStorage.setItem("fieldintel_admin_ai_insights", JSON.stringify(data.aiInsights));
+          }
+        } else if (typeof window !== "undefined") {
+          const cached = localStorage.getItem("fieldintel_admin_ai_insights");
+          if (cached) {
+            try {
+              const parsed = JSON.parse(cached);
+              if (parsed?.data) {
+                setAiInsights(parsed.data);
+                setAiInsightsMeta({
+                  generatedAt: parsed.generatedAt,
+                  auditCount: parsed.auditCount,
+                });
+              }
+            } catch {}
+          }
         }
       } else {
         setAudits(getAudits());
@@ -1034,6 +1059,17 @@ export default function AdminPage() {
         return;
       }
       setAiInsights(json.insights);
+      const meta = {
+        generatedAt: json.generatedAt || new Date().toISOString(),
+        auditCount: json.auditCount ?? scope.length,
+      };
+      setAiInsightsMeta(meta);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(
+          "fieldintel_admin_ai_insights",
+          JSON.stringify({ data: json.insights, ...meta })
+        );
+      }
     } catch (err) {
       console.error("AI insights error:", err);
       setAiInsightsError("Network error while generating AI insights.");
@@ -1497,7 +1533,9 @@ export default function AdminPage() {
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    Analyzes {filteredAudits.length > 0 ? filteredAudits.length : audits.length} audit records (prices, margins, Kerala coverage &amp; feedback) on demand.
+                    {aiInsightsMeta
+                      ? `Saved insights from ${new Date(aiInsightsMeta.generatedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} at ${new Date(aiInsightsMeta.generatedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })} (${aiInsightsMeta.auditCount} audits) — click Refresh only when needed.`
+                      : `Analyzes ${filteredAudits.length > 0 ? filteredAudits.length : audits.length} audit records on demand.`}
                   </p>
                 </div>
 

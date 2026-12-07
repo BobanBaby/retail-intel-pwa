@@ -22,6 +22,11 @@ export interface CentralData {
   allowRepAddCategory?: boolean;
   repAliases?: Record<string, string>;
   districtAliases?: Record<string, string>;
+  aiInsights?: {
+    data: Record<string, unknown>;
+    generatedAt: string;
+    auditCount: number;
+  } | null;
   lastUpdated: string;
 }
 
@@ -503,6 +508,25 @@ export async function setCentralCategoryPolicyAsync(allowed: boolean): Promise<b
   return Boolean(allowed);
 }
 
+export async function saveCentralAiInsightsAsync(
+  insightsData: Record<string, unknown>,
+  auditCount: number
+): Promise<{ data: Record<string, unknown>; generatedAt: string; auditCount: number }> {
+  const current = await getCentralDataAsync();
+  const entry = {
+    data: insightsData,
+    generatedAt: new Date().toISOString(),
+    auditCount,
+  };
+  const updated: CentralData = {
+    ...current,
+    aiInsights: entry,
+    lastUpdated: new Date().toISOString(),
+  };
+  await saveCentralDataAsync(updated);
+  return entry;
+}
+
 export async function syncCentralDataAsync(
   incomingAudits: AuditRecord[],
   incomingStores: Store[],
@@ -678,6 +702,7 @@ export async function syncCentralDataAsync(
     allowRepAddCategory: isRepCategoryAllowed,
     repAliases,
     districtAliases,
+    aiInsights: current.aiInsights || null,
     lastUpdated: new Date().toISOString(),
   };
 

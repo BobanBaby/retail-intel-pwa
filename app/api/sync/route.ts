@@ -72,6 +72,7 @@ export async function GET(req: NextRequest) {
         brands: centralData.customBrands || [],
         adminPin,
         allowRepAddCategory: Boolean(centralData.allowRepAddCategory),
+        aiInsights: centralData.aiInsights || null,
         isCloudConfigured,
       }, { headers: responseHeaders });
     }

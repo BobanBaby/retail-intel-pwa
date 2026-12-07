@@ -12,6 +12,9 @@ const STORE_TYPES = [
 
 const UNITS = ["ml", "gm", "pcs / sachet", "kg", "litres"] as const;
 
+// Cooldown timestamp if Google Search grounding hits quota/rate limit (429)
+let searchCooldownUntil = 0;
+
 function extractMimeAndBase64(dataUrl: string): { mimeType: string; data: string } {
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (match) {
@@ -121,13 +124,18 @@ Return ONLY valid JSON.`;
         }),
       });
 
-    // Try with Google Search grounding first for SKU verification; auto-fallback if search quota is unavailable
+    // Try with Google Search grounding first for SKU verification unless in cooldown
+    const canTrySearch = mode === "sku" && Date.now() > searchCooldownUntil;
     let verifiedOnline = false;
-    let geminiRes = mode === "sku" ? await callGemini(true) : await callGemini(false);
+    let geminiRes = await callGemini(canTrySearch);
 
-    if (mode === "sku" && geminiRes.ok) {
+    if (canTrySearch && geminiRes.ok) {
       verifiedOnline = true;
-    } else if (mode === "sku" && !geminiRes.ok) {
+    } else if (canTrySearch && !geminiRes.ok) {
+      // Enter 1-hour cooldown if search quota is exhausted so future scans only make 1 API call
+      if (geminiRes.status === 429 || geminiRes.status === 403 || geminiRes.status === 400) {
+        searchCooldownUntil = Date.now() + 60 * 60 * 1000;
+      }
       geminiRes = await callGemini(false);
     }
 
