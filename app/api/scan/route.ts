@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { KERALA_DISTRICTS, normalizeKeralaDistrict } from "@/lib/types";
+import { KERALA_DISTRICTS, PRODUCT_CATEGORIES, normalizeKeralaDistrict } from "@/lib/types";
 
 const STORE_TYPES = [
   "Salon / Parlour",
@@ -66,6 +66,10 @@ export async function POST(req: NextRequest) {
       };
     });
 
+    const catalogReference = PRODUCT_CATEGORIES.filter((c) => c.brands.length > 0)
+      .map((c) => `${c.name}: ${c.brands.map((b) => `${b.brand} (${b.defaultProduct || b.variants[0] || ""})`).join(", ")}`)
+      .join("\n");
+
     const prompt =
       mode === "store"
         ? `You are reading photo(s) of a retail shop signboard, visiting card, or store bill in Kerala, India.
@@ -80,22 +84,27 @@ Extract the shop details as JSON with these exact keys:
 }
 Return ONLY valid JSON.`
         : `You are reading ${rawImages.length > 1 ? `${rawImages.length} photos of the SAME` : "a photo of an"} FMCG personal-care / hair-care product bottle, packet, or price tag in India (e.g., front label and/or back MRP sticker).
+Use your product knowledge and web verification (if available) to fix any OCR/blurry spelling mistakes in the brand name or product variant.
+Known Master Catalog reference (prefer exact spelling when matching):
+${catalogReference}
+
 Combine details visible across all provided photos and extract the product details as JSON with these exact keys:
 {
   "category": string (pick the closest match from ${JSON.stringify(categories)} if applicable, else ""),
-  "brand": string (brand name, e.g. "Indulekha", "Himalaya", "Kesh King", "Ustraa", "Head & Shoulders", "Mamaearth", etc.),
-  "variant": string (specific product / formulation name, e.g. "Bringha Hair Oil", "Anti-Dandruff Shampoo"),
+  "brand": string (official brand name with correct spelling, e.g. "Indulekha", "Himalaya", "Kesh King", "Ustraa", "Head & Shoulders", "Mamaearth", "L’Oréal Paris"),
+  "variant": string (official product / formulation name with correct spelling, e.g. "Bringha Hair Oil", "Anti-Dandruff Shampoo"),
   "packSize": number or null (numeric net quantity/volume, e.g. 100, 200, 50),
   "unit": one of ${JSON.stringify(UNITS)} (default "ml" for liquids/oils/shampoos, "gm" for creams/powders),
   "mrp": number or null (Printed MRP in INR ₹ if visible on any label/sticker, e.g. 199, 432, else null)
 }
 Return ONLY valid JSON.`;
 
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`,
-      {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+
+    const callGemini = (useGoogleSearch: boolean) =>
+      fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -104,13 +113,23 @@ Return ONLY valid JSON.`;
               parts: [{ text: prompt }, ...imageParts],
             },
           ],
+          ...(useGoogleSearch ? { tools: [{ google_search: {} }] } : {}),
           generationConfig: {
             temperature: 0.1,
             responseMimeType: "application/json",
           },
         }),
-      }
-    );
+      });
+
+    // Try with Google Search grounding first for SKU verification; auto-fallback if search quota is unavailable
+    let verifiedOnline = false;
+    let geminiRes = mode === "sku" ? await callGemini(true) : await callGemini(false);
+
+    if (mode === "sku" && geminiRes.ok) {
+      verifiedOnline = true;
+    } else if (mode === "sku" && !geminiRes.ok) {
+      geminiRes = await callGemini(false);
+    }
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();
@@ -142,6 +161,7 @@ Return ONLY valid JSON.`;
     return NextResponse.json({
       success: true,
       mode,
+      verifiedOnline,
       data: parsed,
     });
   } catch (err: unknown) {

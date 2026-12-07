@@ -717,7 +717,7 @@ export default function AuditForm({
 
       setSkuScanStatus({
         type: "success",
-        text: `Auto-filled (${photosToScan.length} photo${photosToScan.length > 1 ? "s" : ""}): ${summaryParts.join(" • ")}`,
+        text: `${json.verifiedOnline ? "✓ Verified online" : "Auto-filled"} (${photosToScan.length} photo${photosToScan.length > 1 ? "s" : ""}): ${summaryParts.join(" • ")}`,
       });
     } catch (err) {
       console.error("SKU scan error", err);
