@@ -1059,22 +1059,40 @@ export default function AuditForm({
                 Experimental trial — use with caution. Always verify Brand, Size &amp; MRP before saving.
               </p>
             </div>
-            <label
-              className={`shrink-0 cursor-pointer bg-white text-blue-700 hover:bg-blue-50 font-bold text-xs px-3 py-2 rounded-xl shadow-xs flex items-center space-x-1.5 transition ${
-                scanningSku ? "opacity-70 pointer-events-none" : ""
-              }`}
-            >
-              <Camera className="w-4 h-4" />
-              <span>{scanningSku ? "Scanning..." : skuScanPhotos.length > 0 ? "Rescan" : "Scan Item"}</span>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={(e) => handleScanSkuImage(e, false)}
-                disabled={scanningSku}
-                className="hidden"
-              />
-            </label>
+            <div className="flex items-center space-x-1.5 shrink-0">
+              <label
+                className={`cursor-pointer bg-white text-blue-700 hover:bg-blue-50 font-bold text-xs px-2.5 py-2 rounded-xl shadow-xs flex items-center space-x-1 transition ${
+                  scanningSku ? "opacity-70 pointer-events-none" : ""
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>{scanningSku ? "Scanning..." : "Camera"}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => handleScanSkuImage(e, false)}
+                  disabled={scanningSku}
+                  className="hidden"
+                />
+              </label>
+              <label
+                className={`cursor-pointer bg-white/15 hover:bg-white/25 border border-white/30 text-white font-bold text-xs px-2.5 py-2 rounded-xl flex items-center space-x-1 transition ${
+                  scanningSku ? "opacity-70 pointer-events-none" : ""
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Gallery</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={(e) => handleScanSkuImage(e, false)}
+                  disabled={scanningSku}
+                  className="hidden"
+                />
+              </label>
+            </div>
           </div>
 
           {/* Multi-Photo Thumbnails + Add Back / MRP Photo */}
@@ -1105,22 +1123,40 @@ export default function AuditForm({
                 </div>
               ))}
               {skuScanPhotos.length < 3 && (
-                <label
-                  className={`cursor-pointer bg-white/15 hover:bg-white/25 border border-dashed border-white/50 text-white text-[11px] font-bold px-2.5 py-2 rounded-lg flex items-center space-x-1 transition ${
-                    scanningSku ? "opacity-60 pointer-events-none" : ""
-                  }`}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Back / MRP Photo ({skuScanPhotos.length}/3)</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={(e) => handleScanSkuImage(e, true)}
-                    disabled={scanningSku}
-                    className="hidden"
-                  />
-                </label>
+                <div className="flex items-center space-x-1.5">
+                  <label
+                    className={`cursor-pointer bg-white/15 hover:bg-white/25 border border-dashed border-white/50 text-white text-[11px] font-bold px-2.5 py-2 rounded-lg flex items-center space-x-1 transition ${
+                      scanningSku ? "opacity-60 pointer-events-none" : ""
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>+ Back Camera ({skuScanPhotos.length}/3)</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => handleScanSkuImage(e, true)}
+                      disabled={scanningSku}
+                      className="hidden"
+                    />
+                  </label>
+                  <label
+                    className={`cursor-pointer bg-white/15 hover:bg-white/25 border border-dashed border-white/50 text-white text-[11px] font-bold px-2.5 py-2 rounded-lg flex items-center space-x-1 transition ${
+                      scanningSku ? "opacity-60 pointer-events-none" : ""
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Gallery</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={(e) => handleScanSkuImage(e, true)}
+                      disabled={scanningSku}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               )}
             </div>
           )}
@@ -1975,17 +2011,31 @@ export default function AuditForm({
               </button>
             </div>
           ) : (
-            <label className="border-2 border-dashed border-slate-300 hover:border-blue-400 rounded-xl p-3.5 flex flex-col items-center justify-center cursor-pointer bg-slate-50 transition">
-              <Camera className="w-6 h-6 text-slate-400 mb-1" />
-              <span className="text-xs font-semibold text-slate-700">Take Photo with Phone Camera</span>
-              <span className="text-[10px] text-slate-400">Auto-compressed on device (&lt;100KB)</span>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handlePhotoUpload}
-                className="hidden"
-              />
-            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="border-2 border-dashed border-slate-300 hover:border-blue-400 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer bg-slate-50 transition text-center">
+                <Camera className="w-5 h-5 text-blue-600 mb-1" />
+                <span className="text-xs font-bold text-slate-800">Take Photo</span>
+                <span className="text-[10px] text-slate-400">Open Camera</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handlePhotoUpload}
+                  className="hidden"
+                />
+              </label>
+              <label className="border-2 border-dashed border-slate-300 hover:border-blue-400 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer bg-slate-50 transition text-center">
+                <Plus className="w-5 h-5 text-slate-500 mb-1" />
+                <span className="text-xs font-bold text-slate-800">Gallery</span>
+                <span className="text-[10px] text-slate-400">Choose existing</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
           )}
         </div>
 
@@ -2597,21 +2647,39 @@ export default function AuditForm({
                     Experimental trial — use with caution. Verify auto-filled details.
                   </span>
                 </div>
-                <label
-                  className={`shrink-0 cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg flex items-center space-x-1 shadow-2xs transition ${
-                    scanningStore ? "opacity-70 pointer-events-none" : ""
-                  }`}
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>{scanningStore ? "Reading..." : "Scan Shop"}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleScanStoreImage}
-                    disabled={scanningStore}
-                    className="hidden"
-                  />
-                </label>
+                <div className="flex items-center space-x-1 shrink-0">
+                  <label
+                    className={`cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-2 py-1.5 rounded-lg flex items-center space-x-1 shadow-2xs transition ${
+                      scanningStore ? "opacity-70 pointer-events-none" : ""
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{scanningStore ? "..." : "Camera"}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleScanStoreImage}
+                      disabled={scanningStore}
+                      className="hidden"
+                    />
+                  </label>
+                  <label
+                    className={`cursor-pointer bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-800 text-[11px] font-bold px-2 py-1.5 rounded-lg flex items-center space-x-1 transition ${
+                      scanningStore ? "opacity-70 pointer-events-none" : ""
+                    }`}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Gallery</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleScanStoreImage}
+                      disabled={scanningStore}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
               {storeScanStatus && (
                 <p
