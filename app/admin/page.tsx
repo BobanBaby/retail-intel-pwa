@@ -192,6 +192,8 @@ export default function AdminPage() {
 
   // Shelf Photo Viewer Modal State
   const [viewPhotoAudit, setViewPhotoAudit] = useState<AuditRecord | null>(null);
+  // Full Audit Detail Modal State
+  const [viewAuditDetail, setViewAuditDetail] = useState<AuditRecord | null>(null);
 
   // Merge Wrong District Modal State
   const [mergeDistrictModal, setMergeDistrictModal] = useState<{
@@ -2229,13 +2231,23 @@ export default function AdminPage() {
                           </td>
                           <td className="py-3 px-3 font-bold text-indigo-700 whitespace-nowrap">{a.repName}</td>
                           <td className="py-3 px-3 text-right whitespace-nowrap">
-                            <button
-                              onClick={() => handleDeleteSingleAudit(a.id, a.storeName, a.brand)}
-                              className="text-slate-300 hover:text-rose-600 p-1.5 rounded-lg transition"
-                              title="Delete this audit record"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center space-x-1">
+                              <button
+                                type="button"
+                                onClick={() => setViewAuditDetail(a)}
+                                className="text-slate-400 hover:text-blue-600 hover:bg-blue-50 p-1.5 rounded-lg transition"
+                                title="View all details entered by sales rep"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteSingleAudit(a.id, a.storeName, a.brand)}
+                                className="text-slate-300 hover:text-rose-600 p-1.5 rounded-lg transition"
+                                title="Delete this audit record"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -3917,6 +3929,169 @@ export default function AdminPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Full Audit Record Details Modal */}
+      {viewAuditDetail && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-150">
+            {/* Header */}
+            <div className="p-4 bg-slate-900 text-white flex items-start justify-between shrink-0">
+              <div className="min-w-0 pr-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-300 block">
+                  {viewAuditDetail.category}
+                </span>
+                <h4 className="text-sm sm:text-base font-black leading-snug truncate">
+                  {viewAuditDetail.brand} &bull; {viewAuditDetail.variant} ({viewAuditDetail.packSize}{viewAuditDetail.unit})
+                </h4>
+                <p className="text-[11px] text-slate-300 mt-0.5 truncate">
+                  Submitted by <strong className="text-white">{viewAuditDetail.repName}</strong> &bull;{" "}
+                  {new Date(viewAuditDetail.createdAt).toLocaleDateString("en-IN", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  })}{" "}
+                  at{" "}
+                  {new Date(viewAuditDetail.createdAt).toLocaleTimeString("en-IN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: true,
+                  })}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewAuditDetail(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg transition shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 overflow-y-auto space-y-3 text-xs">
+              {viewAuditDetail.photoData && (
+                <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-950 max-h-52 flex items-center justify-center">
+                  <img
+                    src={viewAuditDetail.photoData}
+                    alt={`Shelf photo at ${viewAuditDetail.storeName}`}
+                    className="object-contain max-h-52 w-full"
+                  />
+                </div>
+              )}
+
+              {/* Store Details */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
+                  Retail Shop &amp; Territory
+                </span>
+                <p className="font-black text-slate-900 text-sm">{viewAuditDetail.storeName}</p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  {viewAuditDetail.storeType} &bull; {viewAuditDetail.area}, {viewAuditDetail.district}
+                  {viewAuditDetail.state ? `, ${viewAuditDetail.state}` : ""}
+                </p>
+              </div>
+
+              {/* Pricing & Margin Grid */}
+              <div className="grid grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div>
+                  <span className="text-[10px] text-slate-400 font-semibold block">Printed MRP</span>
+                  <span className="font-black text-slate-900 text-sm">₹{viewAuditDetail.mrp}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-semibold block">Wholesale Landing Cost</span>
+                  <span className="font-bold text-slate-800">
+                    {viewAuditDetail.retailerCost > 0 ? `₹${viewAuditDetail.retailerCost}` : "Not Disclosed"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-semibold block">Retailer Margin</span>
+                  <span className="font-black text-emerald-600">
+                    {viewAuditDetail.retailerMarginPct > 0
+                      ? `${viewAuditDetail.retailerMarginPct}% (₹${(viewAuditDetail.mrp - viewAuditDetail.retailerCost).toFixed(0)}/pack)`
+                      : "Not Disclosed"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-semibold block">Customer Selling Price</span>
+                  <span className="font-bold text-slate-800">
+                    ₹{viewAuditDetail.customerPrice}
+                    {viewAuditDetail.customerPrice < viewAuditDetail.mrp ? " (Discounted)" : ""}
+                  </span>
+                </div>
+              </div>
+
+              {/* Shelf & Velocity */}
+              <div className="grid grid-cols-3 gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div>
+                  <span className="text-[10px] text-slate-400 font-semibold block">Front Facings</span>
+                  <span className="font-black text-slate-900">{viewAuditDetail.shelfFacings}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-semibold block">Shelf Position</span>
+                  <span className="font-bold text-slate-800">{viewAuditDetail.shelfPosition}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-400 font-semibold block">Turnover Speed</span>
+                  <span className="font-bold text-slate-800">{viewAuditDetail.turnoverSpeed}</span>
+                </div>
+              </div>
+
+              {/* Feedback Tags */}
+              {viewAuditDetail.tags && viewAuditDetail.tags.length > 0 && (
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1.5">
+                    Selected Feedback Tags
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {viewAuditDetail.tags.map((t) => (
+                      <span
+                        key={t}
+                        className="text-[11px] bg-amber-100 border border-amber-300 text-amber-900 font-semibold px-2.5 py-0.5 rounded-full"
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Retailer Notes */}
+              <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3">
+                <span className="text-[10px] font-bold uppercase text-amber-800 block mb-1">
+                  Retailer Feedback &amp; Notes
+                </span>
+                <p className="text-xs text-slate-800 whitespace-pre-line">
+                  {viewAuditDetail.notes ? viewAuditDetail.notes : "No additional notes entered."}
+                </p>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
+              <span className="text-[10px] text-slate-400 font-mono">ID: {viewAuditDetail.id}</span>
+              <div className="flex items-center space-x-2">
+                {viewAuditDetail.photoData && (
+                  <a
+                    href={viewAuditDetail.photoData}
+                    download={`shelf-audit-${viewAuditDetail.storeName.replace(/\s+/g, "_")}-${viewAuditDetail.id.slice(0, 6)}.jpg`}
+                    className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Photo</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setViewAuditDetail(null)}
+                  className="px-4 py-1.5 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-lg transition"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
