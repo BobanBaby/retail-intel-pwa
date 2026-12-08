@@ -29,8 +29,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, "");
-    const cleanMime = mimeType.split(";")[0] || "audio/webm";
+    const cleanBase64 = audioBase64.includes(";base64,")
+      ? audioBase64.split(";base64,")[1]
+      : audioBase64.replace(/^data:.*?,/, "");
+    const cleanMime = mimeType.split(";")[0].trim() || "audio/webm";
 
     const prompt = `You are transcribing a field sales representative's short voice note recorded after visiting a retail shop in Kerala, India.
 The speaker may speak in English, Malayalam, or a mix of Malayalam and English ("Manglish").
