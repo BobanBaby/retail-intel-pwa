@@ -20,6 +20,8 @@ import {
   User,
   SlidersHorizontal,
   AlertTriangle,
+  Mic,
+  Square,
 } from "lucide-react";
 import {
   AuditRecord,
@@ -522,6 +524,12 @@ export default function AuditForm({
   const [storeScanStatus, setStoreScanStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [notes, setNotes] = useState<string>("");
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [transcribingVoice, setTranscribingVoice] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const voiceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // UI Feedback
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
@@ -813,6 +821,122 @@ export default function AuditForm({
     setSelectedTags((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
     );
+  };
+
+  // AI Voice Note (Malayalam / English / Manglish -> Clean English Notes + Auto-Tags)
+  const stopVoiceRecording = () => {
+    if (voiceTimeoutRef.current) {
+      clearTimeout(voiceTimeoutRef.current);
+      voiceTimeoutRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecordingVoice(false);
+  };
+
+  const handleToggleVoiceNote = async () => {
+    if (isRecordingVoice) {
+      stopVoiceRecording();
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setVoiceStatus({
+        type: "error",
+        text: "Microphone recording is not supported in this browser.",
+      });
+      return;
+    }
+
+    setVoiceStatus(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
+        : "";
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        if (blob.size < 500) {
+          setVoiceStatus({ type: "error", text: "Recording too short. Please try again." });
+          return;
+        }
+
+        setTranscribingVoice(true);
+        try {
+          const base64: string = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("Failed to read audio"));
+            reader.readAsDataURL(blob);
+          });
+
+          const res = await fetch("/api/voice-note", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              audioBase64: base64,
+              mimeType: recorder.mimeType || "audio/webm",
+              availableTags: COMMON_TAGS,
+            }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.success) {
+            setVoiceStatus({
+              type: "error",
+              text: json.error || "Could not transcribe voice note.",
+            });
+            return;
+          }
+
+          if (json.notes) {
+            setNotes((prev) => (prev.trim() ? `${prev.trim()} • ${json.notes}` : json.notes));
+          }
+          if (Array.isArray(json.tags) && json.tags.length > 0) {
+            setSelectedTags((prev) => Array.from(new Set([...prev, ...json.tags])));
+          }
+
+          setVoiceStatus({
+            type: "success",
+            text: `✓ Voice note transcribed${json.tags?.length ? ` & ${json.tags.length} tag(s) selected` : ""}.`,
+          });
+        } catch (err) {
+          console.error("Voice transcription error", err);
+          setVoiceStatus({ type: "error", text: "Network error transcribing voice note." });
+        } finally {
+          setTranscribingVoice(false);
+        }
+      };
+
+      recorder.start();
+      setIsRecordingVoice(true);
+
+      // Auto-stop at 30 seconds to keep audio compact & fast
+      voiceTimeoutRef.current = setTimeout(() => {
+        stopVoiceRecording();
+      }, 30000);
+    } catch {
+      setVoiceStatus({
+        type: "error",
+        text: "Microphone permission denied. Please allow mic access in browser settings.",
+      });
+    }
   };
 
   // Handle Add New Store
@@ -2041,9 +2165,47 @@ export default function AuditForm({
 
         {/* SECTION 7: FEEDBACK TAGS & NOTES */}
         <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
-          <label className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 block">
-            7. Retailer Feedback &amp; Trade Schemes
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <label className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              7. Retailer Feedback &amp; Trade Schemes
+            </label>
+            <button
+              type="button"
+              onClick={handleToggleVoiceNote}
+              disabled={transcribingVoice}
+              className={`text-[11px] font-bold px-2.5 py-1 rounded-lg flex items-center space-x-1 transition shrink-0 ${
+                isRecordingVoice
+                  ? "bg-rose-600 text-white animate-pulse shadow-xs"
+                  : transcribingVoice
+                  ? "bg-slate-200 text-slate-500 cursor-not-allowed"
+                  : "bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700"
+              }`}
+              title="Record voice note in Malayalam or English (Experimental)"
+            >
+              {isRecordingVoice ? (
+                <>
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop Recording</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>{transcribingVoice ? "Transcribing..." : "Voice Note (AI)"}</span>
+                </>
+              )}
+            </button>
+          </div>
+          {voiceStatus && (
+            <p
+              className={`text-[11px] font-semibold mb-2 px-2.5 py-1 rounded-lg ${
+                voiceStatus.type === "success"
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-rose-50 text-rose-700 border border-rose-200"
+              }`}
+            >
+              {voiceStatus.text}
+            </p>
+          )}
           <div className="flex flex-wrap gap-1.5 mb-3">
             {COMMON_TAGS.map((tag) => {
               const active = selectedTags.includes(tag);
