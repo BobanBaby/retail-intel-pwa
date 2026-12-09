@@ -417,7 +417,7 @@ export default function AuditList({ audits, onDeleteAudit, onUpdateAudit }: Audi
       {/* QUICK EDIT MODAL */}
       {editingAudit && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-slate-200">
+          <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between mb-3">
               <div>
                 <span className="text-[10px] font-bold text-blue-600 uppercase">Quick Edit Audit</span>
