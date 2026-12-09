@@ -639,8 +639,12 @@ export default function AuditForm({
     }
   };
 
-  // AI Vision Scan 1: Scan 1–3 Product Photos (e.g., Front Label + Back MRP Sticker)
-  const runSkuScanWithPhotos = async (photosToScan: string[]) => {
+  // AI Vision Scan 1: Scan 1–3 Product Photos (only sends new back/MRP photo if Brand+Category already filled)
+  const runSkuScanWithPhotos = async (
+    photosToScan: string[],
+    mrpOnlyMode: boolean = false,
+    totalPhotosCount: number = photosToScan.length
+  ) => {
     if (photosToScan.length === 0) return;
     setSkuScanStatus(null);
     setScanningSku(true);
@@ -652,6 +656,8 @@ export default function AuditForm({
           mode: "sku",
           images: photosToScan,
           categories: availableCategories.map((c) => c.name),
+          selectedCategory: activeCategoryObj?.name,
+          mrpOnly: mrpOnlyMode,
         }),
       });
       const json = await res.json();
@@ -668,12 +674,12 @@ export default function AuditForm({
         brand?: string;
         variant?: string;
         packSize?: number | null;
-        unit?: UnitType;
+        unit?: UnitType | null;
         mrp?: number | null;
       };
 
-      // 1. Match Category
-      const matchedCat = d.category
+      // 1. Match Category (skip if mrpOnlyMode)
+      const matchedCat = !mrpOnlyMode && d.category
         ? availableCategories.find(
             (c) => c.name.trim().toLowerCase() === d.category!.trim().toLowerCase()
           )
@@ -683,9 +689,9 @@ export default function AuditForm({
         setUnit(matchedCat.unit);
       }
 
-      // 2. Match Brand (inside matched category or fallback to Other)
+      // 2. Match Brand (skip if mrpOnlyMode)
       const targetCat = matchedCat || selectedCategory;
-      if (d.brand && d.brand.trim()) {
+      if (!mrpOnlyMode && d.brand && d.brand.trim()) {
         const cleanBrand = d.brand.trim();
         const foundBrand = targetCat.brands.find(
           (b) => b.brand.toLowerCase() === cleanBrand.toLowerCase()
@@ -699,7 +705,7 @@ export default function AuditForm({
         }
       }
 
-      if (d.variant) setVariant(d.variant.trim());
+      if (!mrpOnlyMode && d.variant) setVariant(d.variant.trim());
       if (d.unit && UNITS.includes(d.unit)) setUnit(d.unit);
 
       if (d.packSize && d.packSize > 0) {
@@ -716,16 +722,21 @@ export default function AuditForm({
         setMrp(String(Math.round(d.mrp)));
       }
 
-      const summaryParts = [
-        d.brand || "Brand",
-        d.variant || "",
-        d.packSize ? `${d.packSize}${d.unit || "ml"}` : "",
-        d.mrp ? `MRP ₹${Math.round(d.mrp)}` : "MRP not visible (add back photo or type)",
-      ].filter(Boolean);
+      const summaryParts = mrpOnlyMode
+        ? [
+            d.mrp ? `MRP ₹${Math.round(d.mrp)}` : "MRP not visible",
+            d.packSize ? `${d.packSize}${d.unit || unit}` : "",
+          ].filter(Boolean)
+        : [
+            d.brand || "Brand",
+            d.variant || "",
+            d.packSize ? `${d.packSize}${d.unit || "ml"}` : "",
+            d.mrp ? `MRP ₹${Math.round(d.mrp)}` : "MRP not visible (add back photo or type)",
+          ].filter(Boolean);
 
       setSkuScanStatus({
         type: "success",
-        text: `${json.verifiedOnline ? "✓ Verified online" : "Auto-filled"} (${photosToScan.length} photo${photosToScan.length > 1 ? "s" : ""}): ${summaryParts.join(" • ")}`,
+        text: `${json.verifiedOnline ? "✓ Verified online" : "Auto-filled"} (${totalPhotosCount} photo${totalPhotosCount > 1 ? "s" : ""}): ${summaryParts.join(" • ")}`,
       });
     } catch (err) {
       console.error("SKU scan error", err);
@@ -749,7 +760,14 @@ export default function AuditForm({
       if (nextPhotos[0]) {
         setPhotoData(nextPhotos[0]);
       }
-      await runSkuScanWithPhotos(nextPhotos);
+
+      // Optimization: if appending a Back/MRP photo and Category + Brand are already filled, scan ONLY the new photo for MRP/Size
+      const canScanMrpOnly = append && Boolean(selectedCategoryId && selectedBrand);
+      await runSkuScanWithPhotos(
+        canScanMrpOnly ? compressedList : nextPhotos,
+        canScanMrpOnly,
+        nextPhotos.length
+      );
     } catch (err) {
       console.error("Photo compression error", err);
       setScanningSku(false);

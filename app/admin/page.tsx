@@ -1073,6 +1073,11 @@ export default function AdminPage() {
       setAiInsightsError("No audit records available yet to analyze.");
       return;
     }
+    // Skip redundant API call if insights are already up to date for this exact audit count
+    if (aiInsights && aiInsightsMeta && aiInsightsMeta.auditCount === scope.length) {
+      setAiInsightsError(`Insights are already up to date for these ${scope.length} audit(s).`);
+      return;
+    }
     setLoadingAiInsights(true);
     setAiInsightsError(null);
 
@@ -1152,6 +1157,16 @@ export default function AdminPage() {
 
     setLoadingAiQuestion(true);
     setAiInsightsError(null);
+    const cacheKey = `fieldintel_qa_${q.toLowerCase()}__${scope.length}__${selectedRep}__${selectedDistrict}__${selectedCategory}__${dateFilter}`;
+    if (typeof window !== "undefined") {
+      const cachedAnswer = sessionStorage.getItem(cacheKey);
+      if (cachedAnswer) {
+        setAiAnswer(cachedAnswer);
+        setLoadingAiQuestion(false);
+        return;
+      }
+    }
+
     try {
       const summary = buildCompactAuditSummary(scope, true);
       const res = await fetch("/api/insights", {
@@ -1165,6 +1180,9 @@ export default function AdminPage() {
         return;
       }
       setAiAnswer(json.answer);
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem(cacheKey, json.answer);
+      }
     } catch (err) {
       console.error("AI Q&A error:", err);
       setAiInsightsError("Network error while asking AI.");

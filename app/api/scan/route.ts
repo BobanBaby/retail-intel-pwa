@@ -39,11 +39,20 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { mode, imageBase64, images, categories = [] } = body as {
+    const {
+      mode,
+      imageBase64,
+      images,
+      categories = [],
+      selectedCategory,
+      mrpOnly = false,
+    } = body as {
       mode?: "store" | "sku";
       imageBase64?: string;
       images?: string[];
       categories?: string[];
+      selectedCategory?: string;
+      mrpOnly?: boolean;
     };
 
     const rawImages = Array.isArray(images) && images.length > 0
@@ -69,8 +78,15 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    const catalogReference = PRODUCT_CATEGORIES.filter((c) => c.brands.length > 0)
-      .map((c) => `${c.name}: ${c.brands.map((b) => `${b.brand} (${b.defaultProduct || b.variants[0] || ""})`).join(", ")}`)
+    const targetCategories =
+      selectedCategory
+        ? PRODUCT_CATEGORIES.filter(
+            (c) => c.name.trim().toLowerCase() === selectedCategory.trim().toLowerCase() && c.brands.length > 0
+          )
+        : PRODUCT_CATEGORIES.filter((c) => c.brands.length > 0);
+
+    const catalogReference = targetCategories
+      .map((c) => `${c.name}: ${c.brands.map((b) => b.brand).join(", ")}`)
       .join("\n");
 
     const prompt =
@@ -86,16 +102,24 @@ Extract the shop details as JSON with these exact keys:
   "area": string (street, town, junction, or locality name if visible, else "")
 }
 Return ONLY valid JSON.`
+        : mrpOnly
+        ? `You are reading a back-label / price-sticker photo of an FMCG product in India. Extract ONLY the Printed MRP (in INR ₹) and Pack Size if visible:
+{
+  "mrp": number or null,
+  "packSize": number or null,
+  "unit": one of ${JSON.stringify(UNITS)} or null
+}
+Return ONLY valid JSON.`
         : `You are reading ${rawImages.length > 1 ? `${rawImages.length} photos of the SAME` : "a photo of an"} FMCG personal-care / hair-care product bottle, packet, or price tag in India (e.g., front label and/or back MRP sticker).
-Use your product knowledge and web verification (if available) to fix any OCR/blurry spelling mistakes in the brand name or product variant.
-Known Master Catalog reference (prefer exact spelling when matching):
+Use your product knowledge to fix any OCR/blurry spelling mistakes in the brand name or product variant.
+Known Brands${selectedCategory ? ` (${selectedCategory})` : ""}:
 ${catalogReference}
 
 Combine details visible across all provided photos and extract the product details as JSON with these exact keys:
 {
   "category": string (pick the closest match from ${JSON.stringify(categories)} if applicable, else ""),
-  "brand": string (official brand name with correct spelling, e.g. "Indulekha", "Himalaya", "Kesh King", "Ustraa", "Head & Shoulders", "Mamaearth", "L’Oréal Paris"),
-  "variant": string (official product / formulation name with correct spelling, e.g. "Bringha Hair Oil", "Anti-Dandruff Shampoo"),
+  "brand": string (official brand name with correct spelling),
+  "variant": string (official product / formulation name with correct spelling),
   "packSize": number or null (numeric net quantity/volume, e.g. 100, 200, 50),
   "unit": one of ${JSON.stringify(UNITS)} (default "ml" for liquids/oils/shampoos, "gm" for creams/powders),
   "mrp": number or null (Printed MRP in INR ₹ if visible on any label/sticker, e.g. 199, 432, else null)
@@ -124,15 +148,16 @@ Return ONLY valid JSON.`;
         }),
       });
 
-    // Try with Google Search grounding first for SKU verification unless in cooldown
-    const canTrySearch = mode === "sku" && Date.now() > searchCooldownUntil;
+    // Only attempt Google Search grounding when explicitly enabled via GEMINI_ENABLE_WEB_SEARCH=true
+    // This avoids cold-start 429 double-calls on Free Tier.
+    const webSearchEnabled = process.env.GEMINI_ENABLE_WEB_SEARCH === "true";
+    const canTrySearch = webSearchEnabled && mode === "sku" && !mrpOnly && Date.now() > searchCooldownUntil;
     let verifiedOnline = false;
     let geminiRes = await callGemini(canTrySearch);
 
     if (canTrySearch && geminiRes.ok) {
       verifiedOnline = true;
     } else if (canTrySearch && !geminiRes.ok) {
-      // Enter 1-hour cooldown if search quota is exhausted so future scans only make 1 API call
       if (geminiRes.status === 429 || geminiRes.status === 403 || geminiRes.status === 400) {
         searchCooldownUntil = Date.now() + 60 * 60 * 1000;
       }
