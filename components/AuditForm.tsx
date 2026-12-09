@@ -156,7 +156,7 @@ export default function AuditForm({
     const cleanName = newStoreName
       .trim()
       .toLowerCase()
-      .replace(/\b(store|stores|shop|supermarket|super\s*market|mart|pharmacy|medicals|salon|parlour|beauty|centre|center)\b/g, "")
+      .replace(/\b(store|stores|shop|supermarket|super\s*market|hypermarket|hyper\s*market|market|mart|pharmacy|medicals|salon|parlour|beauty|centre|center)\b/g, "")
       .replace(/[^a-z0-9]/g, "");
     const cleanPhone = newStorePhone.replace(/\D/g, "");
     if (cleanName.length < 3 && cleanPhone.length < 6) return [];
@@ -168,9 +168,9 @@ export default function AuditForm({
         if (cleanName.length >= 3) {
           const sClean = s.name
             .toLowerCase()
-            .replace(/\b(store|stores|shop|supermarket|super\s*market|mart|pharmacy|medicals|salon|parlour|beauty|centre|center)\b/g, "")
+            .replace(/\b(store|stores|shop|supermarket|super\s*market|hypermarket|hyper\s*market|market|mart|pharmacy|medicals|salon|parlour|beauty|centre|center)\b/g, "")
             .replace(/[^a-z0-9]/g, "");
-          if (sClean && (sClean.includes(cleanName) || cleanName.includes(sClean))) return true;
+          if (sClean.length >= 3 && (sClean.includes(cleanName) || cleanName.includes(sClean))) return true;
         }
         return false;
       })
@@ -2803,8 +2803,8 @@ export default function AuditForm({
 
       {/* MODAL: ADD SHOP */}
       {showNewStoreModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-slate-200">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 max-w-sm w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-bold text-slate-900">Add New Retail Shop</h3>
               <button
@@ -3037,8 +3037,8 @@ export default function AuditForm({
 
       {/* MODAL: ADD PRODUCT CATEGORY TO NETWORK */}
       {showNewCategoryModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 max-w-sm w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center space-x-2">
                 <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600">
@@ -3124,8 +3124,8 @@ export default function AuditForm({
 
       {/* MODAL: ADD BRAND TO NETWORK */}
       {showNewBrandModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 max-w-sm w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center space-x-2">
                 <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center text-amber-600">
