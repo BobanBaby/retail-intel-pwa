@@ -795,8 +795,14 @@ export default function AdminPage() {
   // KPI Calculations
   const totalAuditsCount = audits.length;
   const totalStoresCount = stores.length;
-  const uniqueDistrictsCount = new Set(stores.map((s) => s.district).filter(Boolean)).size;
-  const uniqueRepsCount = new Set(audits.map((a) => a.repName).filter(Boolean)).size;
+  const uniqueDistrictsCount = new Set(
+    stores
+      .map((s) => normalizeKeralaDistrict(s.district) || (s.district || "").trim())
+      .filter(Boolean)
+  ).size;
+  const uniqueRepsCount = new Set(
+    audits.map((a) => (a.repName || "").trim().toLowerCase()).filter(Boolean)
+  ).size;
 
   const validMarginAudits = audits.filter((a) => a.retailerMarginPct > 0);
   const avgMargin =
