@@ -738,15 +738,110 @@ export async function syncWithCentralRepo(
   const localCategories = getCustomCategories();
   const localBrands = getCustomBrands();
 
-  // Only upload unsynced audits (avoids re-uploading old photos and hitting Vercel's 4.5MB HTTP 413 limit)
-  const unsyncedAudits = localAudits.filter((a) => !a.synced);
+  // Step 1: Check which local audits/stores are actually present on the server
+  // so missed syncs are recovered, while already-synced audits & old photos are never re-uploaded.
+  let serverAuditIds: Set<string> | null = null;
+  let serverStoreIds: Set<string> | null = null;
+  let serverCatKeys: Set<string> | null = null;
+  let serverBrandKeys: Set<string> | null = null;
+  let precheckData: any = null;
+
+  try {
+    const checkUrl = isAdmin
+      ? "/api/sync?isAdmin=true"
+      : `/api/sync?repName=${encodeURIComponent(repName || "")}`;
+    const checkRes = await fetch(checkUrl, { cache: "no-store" });
+    if (checkRes.ok) {
+      const checkJson = await checkRes.json();
+      if (checkJson?.success && Array.isArray(checkJson.audits) && Array.isArray(checkJson.stores)) {
+        precheckData = checkJson;
+        serverAuditIds = new Set((checkJson.audits as AuditRecord[]).map((a) => a.id));
+        serverStoreIds = new Set((checkJson.stores as Store[]).map((s) => s.id));
+        serverCatKeys = new Set(
+          ((checkJson.categories || []) as CustomCategoryEntry[]).map((c) => c.name.trim().toLowerCase())
+        );
+        serverBrandKeys = new Set(
+          ((checkJson.brands || []) as CustomBrandEntry[]).map(
+            (b) => `${(b.category || "General").toLowerCase()}:::${b.brand.toLowerCase()}`
+          )
+        );
+      }
+    }
+  } catch {
+    // Precheck failed (offline or transient); fall back to !a.synced filter below
+  }
+
+  // Upload audits that are unsynced OR missing from the server
+  const auditsToUpload = localAudits.filter(
+    (a) => !a.synced || (serverAuditIds !== null && !serverAuditIds.has(a.id))
+  );
+  const storesToUpload =
+    serverStoreIds !== null
+      ? localStores.filter((s) => !serverStoreIds!.has(s.id))
+      : localStores;
+  const categoriesToUpload =
+    serverCatKeys !== null
+      ? localCategories.filter((c) => !serverCatKeys!.has(c.name.trim().toLowerCase()))
+      : localCategories;
+  const brandsToUpload =
+    serverBrandKeys !== null
+      ? localBrands.filter(
+          (b) =>
+            !serverBrandKeys!.has(
+              `${(b.category || "General").toLowerCase()}:::${b.brand.toLowerCase()}`
+            )
+        )
+      : localBrands;
+
+  // If everything local is already on the server, skip POST completely and apply latest server state
+  if (
+    precheckData &&
+    auditsToUpload.length === 0 &&
+    storesToUpload.length === 0 &&
+    categoriesToUpload.length === 0 &&
+    brandsToUpload.length === 0
+  ) {
+    if (typeof window !== "undefined") {
+      saveAuditsToLocalCache(precheckData.audits);
+      safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(precheckData.stores));
+      if (precheckData.categories) {
+        safeLocalSetItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(precheckData.categories));
+      }
+      if (precheckData.brands) {
+        safeLocalSetItem(CUSTOM_BRANDS_KEY, JSON.stringify(precheckData.brands));
+      }
+      if (precheckData.allowRepAddCategory !== undefined) {
+        safeLocalSetItem(
+          ALLOW_REP_CATEGORY_KEY,
+          precheckData.allowRepAddCategory ? "true" : "false"
+        );
+      }
+      if (!isAdmin && precheckData.resolvedRepName) {
+        safeLocalSetItem("fieldintel_active_rep_v3", precheckData.resolvedRepName);
+      }
+    }
+    return {
+      success: true,
+      audits: precheckData.audits,
+      stores: precheckData.stores,
+      categories: precheckData.categories || [],
+      brands: precheckData.brands || [],
+      allowRepAddCategory: Boolean(precheckData.allowRepAddCategory),
+      resolvedRepName: !isAdmin ? precheckData.resolvedRepName : undefined,
+      message: isAdmin
+        ? `Admin: Synced ${precheckData.totalAudits} total audits across all reps!`
+        : `Synced your territory audits to Central Repository!`,
+    };
+  }
+
+  // Step 2: Upload only missing/unsynced audits in small batches to stay under Vercel's 4.5MB limit
   const BATCH_SIZE = 5;
   const auditBatches: AuditRecord[][] = [];
-  if (unsyncedAudits.length === 0) {
+  if (auditsToUpload.length === 0) {
     auditBatches.push([]);
   } else {
-    for (let i = 0; i < unsyncedAudits.length; i += BATCH_SIZE) {
-      auditBatches.push(unsyncedAudits.slice(i, i + BATCH_SIZE));
+    for (let i = 0; i < auditsToUpload.length; i += BATCH_SIZE) {
+      auditBatches.push(auditsToUpload.slice(i, i + BATCH_SIZE));
     }
   }
 
@@ -760,9 +855,9 @@ export async function syncWithCentralRepo(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           audits: auditBatches[idx],
-          stores: isLastBatch ? localStores : [],
-          categories: isLastBatch ? localCategories : [],
-          brands: isLastBatch ? localBrands : [],
+          stores: isLastBatch ? storesToUpload : [],
+          categories: isLastBatch ? categoriesToUpload : [],
+          brands: isLastBatch ? brandsToUpload : [],
           repName: repName || "",
           isAdmin: isAdmin,
         }),
