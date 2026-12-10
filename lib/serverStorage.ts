@@ -157,14 +157,20 @@ async function withCloudWriteLock<T>(fn: () => Promise<T>): Promise<T> {
 
   const lockToken = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   let acquired = false;
+  let lockUnsupported = false;
   const maxAttempts = 10;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4000);
     try {
-      const res = await fetch(`${creds.url}/set/${LOCK_KEY}/${lockToken}/NX/PX/15000`, {
-        headers: { Authorization: `Bearer ${creds.token}` },
+      const res = await fetch(`${creds.url}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(["SET", LOCK_KEY, lockToken, "NX", "PX", "15000"]),
         cache: "no-store",
         signal: controller.signal,
       });
@@ -174,6 +180,11 @@ async function withCloudWriteLock<T>(fn: () => Promise<T>): Promise<T> {
           acquired = true;
           break;
         }
+      } else if (res.status === 400 || res.status === 404 || res.status === 405) {
+        // Provider does not support POST command array; do not block all syncs
+        console.warn(`Upstash lock returned HTTP ${res.status}; proceeding without lock.`);
+        lockUnsupported = true;
+        break;
       }
     } catch {
       // transient error; retry briefly
@@ -185,35 +196,37 @@ async function withCloudWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     await new Promise((r) => setTimeout(r, jitterMs));
   }
 
-  if (!acquired) {
+  if (!acquired && !lockUnsupported) {
     throw new Error("Central database is busy syncing another submission. Please try again.");
   }
 
   try {
     return await fn();
   } finally {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000);
-    try {
-      await fetch(`${creds.url}`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${creds.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify([
-          "EVAL",
-          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-          "1",
-          LOCK_KEY,
-          lockToken,
-        ]),
-        signal: controller.signal,
-      });
-    } catch {
-      // Lock has 15s PX TTL as safety fallback
-    } finally {
-      clearTimeout(timeoutId);
+    if (acquired) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      try {
+        await fetch(`${creds.url}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${creds.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify([
+            "EVAL",
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            "1",
+            LOCK_KEY,
+            lockToken,
+          ]),
+          signal: controller.signal,
+        });
+      } catch {
+        // Lock has 15s PX TTL as safety fallback
+      } finally {
+        clearTimeout(timeoutId);
+      }
     }
   }
 }

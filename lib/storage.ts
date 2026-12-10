@@ -805,6 +805,46 @@ export async function syncWithCentralRepo(
     console.warn("Server sync unreachable, keeping local audits queued:", err);
   }
 
+  // Fallback: if POST failed, try read-only GET so reps still receive stores, categories & brands
+  try {
+    const getUrl = isAdmin
+      ? "/api/sync?isAdmin=true"
+      : `/api/sync?repName=${encodeURIComponent(repName || "")}`;
+    const getRes = await fetch(getUrl);
+    if (getRes.ok) {
+      const data = await getRes.json();
+      if (data.success && data.audits && data.stores) {
+        // Merge any unsynced local audits/stores on top so nothing local is hidden
+        const serverAuditIds = new Set((data.audits as AuditRecord[]).map((a) => a.id));
+        const unsyncedLocal = localAudits.filter((a) => !serverAuditIds.has(a.id));
+        const mergedAudits = [...unsyncedLocal, ...(data.audits as AuditRecord[])];
+
+        const serverStoreIds = new Set((data.stores as Store[]).map((s) => s.id));
+        const unsyncedStores = localStores.filter((s) => !serverStoreIds.has(s.id));
+        const mergedStores = [...unsyncedStores, ...(data.stores as Store[])];
+
+        return {
+          success: true,
+          audits: mergedAudits,
+          stores: mergedStores,
+          categories: data.categories || localCategories,
+          brands: data.brands || localBrands,
+          allowRepAddCategory:
+            data.allowRepAddCategory !== undefined
+              ? Boolean(data.allowRepAddCategory)
+              : getAllowRepAddCategory(),
+          resolvedRepName: !isAdmin ? data.resolvedRepName : undefined,
+          message:
+            unsyncedLocal.length > 0
+              ? "Loaded central catalog; local audits remain queued for upload."
+              : "Loaded latest central catalog.",
+        };
+      }
+    }
+  } catch (getErr) {
+    console.warn("Fallback GET /api/sync also failed:", getErr);
+  }
+
   // Server unreachable or failed: keep audits queued (do not falsely mark synced)
   return {
     success: false,
