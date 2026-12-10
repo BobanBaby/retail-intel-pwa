@@ -13,6 +13,7 @@ import {
   deleteCentralAuditAsync,
   setCentralAdminPinAsync,
   setCentralCategoryPolicyAsync,
+  getAuditPhotoAsync,
   isCloudStorageConfigured,
 } from "@/lib/serverStorage";
 
@@ -20,6 +21,25 @@ import {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
+    const action = searchParams.get("action");
+
+    // On-demand single photo fetch (keeps main sync payload lightweight)
+    if (action === "get_photo") {
+      const auditId = (searchParams.get("auditId") || "").trim();
+      if (!auditId) {
+        return NextResponse.json(
+          { success: false, error: "auditId is required" },
+          { status: 400 }
+        );
+      }
+      const photoData = await getAuditPhotoAsync(auditId);
+      return NextResponse.json({
+        success: true,
+        auditId,
+        photoData: photoData || null,
+      });
+    }
+
     const isAdmin = searchParams.get("isAdmin") === "true";
     const checkPin = searchParams.get("checkPin") === "true";
     const repName = (searchParams.get("repName") || "").trim().toLowerCase();

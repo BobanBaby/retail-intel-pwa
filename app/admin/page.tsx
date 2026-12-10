@@ -194,6 +194,39 @@ export default function AdminPage() {
   const [viewPhotoAudit, setViewPhotoAudit] = useState<AuditRecord | null>(null);
   // Full Audit Detail Modal State
   const [viewAuditDetail, setViewAuditDetail] = useState<AuditRecord | null>(null);
+  // On-demand Photo Cache (avoids keeping heavy base64 images in main admin payload)
+  const [photoCache, setPhotoCache] = useState<Record<string, string>>({});
+  const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
+
+  const fetchPhotoOnDemand = async (audit: AuditRecord | null) => {
+    if (!audit || audit.photoData || !audit.hasPhoto || photoCache[audit.id]) return;
+    setLoadingPhotoId(audit.id);
+    try {
+      const res = await fetch(`/api/sync?action=get_photo&auditId=${encodeURIComponent(audit.id)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.photoData) {
+          setPhotoCache((prev) => ({ ...prev, [audit.id]: data.photoData }));
+        }
+      }
+    } catch (err) {
+      console.warn("Failed to fetch photo on demand:", err);
+    } finally {
+      setLoadingPhotoId((curr) => (curr === audit.id ? null : curr));
+    }
+  };
+
+  useEffect(() => {
+    if (viewPhotoAudit) {
+      fetchPhotoOnDemand(viewPhotoAudit);
+    }
+  }, [viewPhotoAudit]);
+
+  useEffect(() => {
+    if (viewAuditDetail) {
+      fetchPhotoOnDemand(viewAuditDetail);
+    }
+  }, [viewAuditDetail]);
 
   // Merge Wrong District Modal State
   const [mergeDistrictModal, setMergeDistrictModal] = useState<{
@@ -730,7 +763,7 @@ export default function AdminPage() {
         a.brand.toLowerCase().includes(searchTerm.toLowerCase()) ||
         a.area.toLowerCase().includes(searchTerm.toLowerCase()) ||
         a.repName.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchPhoto = !photosOnly || Boolean(a.photoData);
+      const matchPhoto = !photosOnly || Boolean(a.hasPhoto || a.photoData);
 
       let matchDate = true;
       if (dateFilter !== "all" && a.createdAt) {
@@ -2207,7 +2240,7 @@ export default function AdminPage() {
                             </span>
                           </td>
                           <td className="py-3 px-3 text-center whitespace-nowrap">
-                            {a.photoData ? (
+                            {a.hasPhoto || a.photoData ? (
                               <button
                                 type="button"
                                 onClick={() => setViewPhotoAudit(a)}
@@ -3681,7 +3714,10 @@ export default function AdminPage() {
       )}
 
       {/* Shelf Photo Viewer Modal */}
-      {viewPhotoAudit && viewPhotoAudit.photoData && (
+      {viewPhotoAudit && (viewPhotoAudit.hasPhoto || viewPhotoAudit.photoData) && (() => {
+        const resolvedPhoto = viewPhotoAudit.photoData || photoCache[viewPhotoAudit.id];
+        const isLoadingPhoto = loadingPhotoId === viewPhotoAudit.id && !resolvedPhoto;
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
           <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[90vh]">
             {/* Modal Header */}
@@ -3710,11 +3746,20 @@ export default function AdminPage() {
 
             {/* Photo Display */}
             <div className="bg-black/95 flex-1 flex items-center justify-center p-2 overflow-hidden min-h-[260px] max-h-[55vh]">
-              <img
-                src={viewPhotoAudit.photoData}
-                alt={`Shelf audit at ${viewPhotoAudit.storeName}`}
-                className="max-h-[52vh] max-w-full object-contain rounded-lg shadow-md"
-              />
+              {resolvedPhoto ? (
+                <img
+                  src={resolvedPhoto}
+                  alt={`Shelf audit at ${viewPhotoAudit.storeName}`}
+                  className="max-h-[52vh] max-w-full object-contain rounded-lg shadow-md"
+                />
+              ) : isLoadingPhoto ? (
+                <div className="flex flex-col items-center space-y-2 text-slate-300 text-xs">
+                  <RefreshCw className="w-6 h-6 animate-spin text-blue-400" />
+                  <span>Loading shelf photo...</span>
+                </div>
+              ) : (
+                <div className="text-slate-400 text-xs">Photo unavailable</div>
+              )}
             </div>
 
             {/* Audit Metadata Details */}
@@ -3754,14 +3799,16 @@ export default function AdminPage() {
               </div>
 
               <div className="pt-2 flex items-center justify-end space-x-2">
-                <a
-                  href={viewPhotoAudit.photoData}
-                  download={`shelf-audit-${viewPhotoAudit.storeName.replace(/\s+/g, "_")}-${viewPhotoAudit.id.slice(0, 6)}.jpg`}
-                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg shadow-2xs transition"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download Photo</span>
-                </a>
+                {resolvedPhoto && (
+                  <a
+                    href={resolvedPhoto}
+                    download={`shelf-audit-${viewPhotoAudit.storeName.replace(/\s+/g, "_")}-${viewPhotoAudit.id.slice(0, 6)}.jpg`}
+                    className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg shadow-2xs transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Photo</span>
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => setViewPhotoAudit(null)}
@@ -3773,7 +3820,8 @@ export default function AdminPage() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Merge Wrong District Modal */}
       {mergeDistrictModal && (
@@ -3990,15 +4038,28 @@ export default function AdminPage() {
 
             {/* Body */}
             <div className="p-4 overflow-y-auto space-y-3 text-xs">
-              {viewAuditDetail.photoData && (
-                <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-950 max-h-52 flex items-center justify-center">
-                  <img
-                    src={viewAuditDetail.photoData}
-                    alt={`Shelf photo at ${viewAuditDetail.storeName}`}
-                    className="object-contain max-h-52 w-full"
-                  />
-                </div>
-              )}
+              {(viewAuditDetail.hasPhoto || viewAuditDetail.photoData) && (() => {
+                const resolvedDetailPhoto = viewAuditDetail.photoData || photoCache[viewAuditDetail.id];
+                const isLoadingDetail = loadingPhotoId === viewAuditDetail.id && !resolvedDetailPhoto;
+                return (
+                  <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-950 min-h-[120px] max-h-52 flex items-center justify-center">
+                    {resolvedDetailPhoto ? (
+                      <img
+                        src={resolvedDetailPhoto}
+                        alt={`Shelf photo at ${viewAuditDetail.storeName}`}
+                        className="object-contain max-h-52 w-full"
+                      />
+                    ) : isLoadingDetail ? (
+                      <div className="flex items-center space-x-2 text-slate-300 text-xs py-6">
+                        <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
+                        <span>Loading photo...</span>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400 text-xs py-6">Photo unavailable</span>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Store Details */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
@@ -4091,9 +4152,9 @@ export default function AdminPage() {
             <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
               <span className="text-[10px] text-slate-400 font-mono">ID: {viewAuditDetail.id}</span>
               <div className="flex items-center space-x-2">
-                {viewAuditDetail.photoData && (
+                {(viewAuditDetail.photoData || photoCache[viewAuditDetail.id]) && (
                   <a
-                    href={viewAuditDetail.photoData}
+                    href={viewAuditDetail.photoData || photoCache[viewAuditDetail.id]}
                     download={`shelf-audit-${viewAuditDetail.storeName.replace(/\s+/g, "_")}-${viewAuditDetail.id.slice(0, 6)}.jpg`}
                     className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg transition"
                   >

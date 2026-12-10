@@ -88,6 +88,135 @@ export function isCloudStorageConfigured(): boolean {
 
 const CHUNK_SIZE = 650_000; // 650KB chars per key to stay safely under Upstash 1MB request/response limit
 const CHUNK_PREFIX = "fieldintel_central_data:chunk:";
+const PHOTO_PREFIX = "fieldintel_photo:";
+const PHOTOS_FILE = path.join(process.cwd(), ".central_photos.json");
+const TMP_PHOTOS_FILE = "/tmp/central_photos.json";
+
+function loadLocalPhotos(): Record<string, string> {
+  try {
+    if (fs.existsSync(PHOTOS_FILE)) {
+      return JSON.parse(fs.readFileSync(PHOTOS_FILE, "utf-8"));
+    }
+    if (fs.existsSync(TMP_PHOTOS_FILE)) {
+      return JSON.parse(fs.readFileSync(TMP_PHOTOS_FILE, "utf-8"));
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function saveLocalPhotos(photos: Record<string, string>) {
+  try {
+    fs.writeFileSync(PHOTOS_FILE, JSON.stringify(photos), "utf-8");
+    return;
+  } catch {
+    // read-only cwd fallback
+  }
+  try {
+    fs.writeFileSync(TMP_PHOTOS_FILE, JSON.stringify(photos), "utf-8");
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveAuditPhotoAsync(auditId: string, photoData: string): Promise<void> {
+  if (!auditId || !photoData) return;
+  const creds = getRedisCredentials();
+  if (creds) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), UPSTASH_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${creds.url}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(["SET", `${PHOTO_PREFIX}${auditId}`, photoData]),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        console.warn(`Failed to save photo ${auditId} to Upstash: HTTP ${res.status}`);
+      }
+      return;
+    } catch (err) {
+      console.warn(`Failed to save photo ${auditId} to Upstash:`, err);
+      return;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  const photos = loadLocalPhotos();
+  photos[auditId] = photoData;
+  saveLocalPhotos(photos);
+}
+
+export async function getAuditPhotoAsync(auditId: string): Promise<string | null> {
+  if (!auditId) return null;
+  const creds = getRedisCredentials();
+  if (creds) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), UPSTASH_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${creds.url}/get/${PHOTO_PREFIX}${encodeURIComponent(auditId)}`, {
+        headers: { Authorization: `Bearer ${creds.token}` },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (typeof json.result === "string" && json.result.length > 0) {
+          return json.result;
+        }
+      }
+    } catch (err) {
+      console.warn(`Failed to fetch photo ${auditId} from Upstash:`, err);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  const localPhotos = loadLocalPhotos();
+  if (localPhotos[auditId]) return localPhotos[auditId];
+
+  // Legacy fallback: check inline photoData if not yet migrated
+  const central = await getCentralDataAsync();
+  const match = central.audits.find((a) => a.id === auditId);
+  return match?.photoData || null;
+}
+
+export async function deleteAuditPhotoAsync(auditId: string): Promise<void> {
+  if (!auditId) return;
+  const creds = getRedisCredentials();
+  if (creds) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    try {
+      await fetch(`${creds.url}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(["DEL", `${PHOTO_PREFIX}${auditId}`]),
+        signal: controller.signal,
+      });
+    } catch {
+      // ignore
+    } finally {
+      clearTimeout(timeoutId);
+    }
+    return;
+  }
+
+  const photos = loadLocalPhotos();
+  if (photos[auditId]) {
+    delete photos[auditId];
+    saveLocalPhotos(photos);
+  }
+}
 
 // Helper: load from Upstash Redis / Vercel KV if configured (supports transparent chunking)
 async function loadFromUpstash(): Promise<
@@ -710,6 +839,7 @@ export async function deleteCentralAuditAsync(auditId: string): Promise<CentralD
       lastUpdated: new Date().toISOString(),
     };
     await saveCentralDataAsync(updated);
+    await deleteAuditPhotoAsync(auditId);
     return updated;
   });
 }
@@ -823,18 +953,36 @@ export async function syncCentralDataAsync(
     }
   });
 
-  // 2. Merge Audits (preserve Admin-cleaned category/district/repName on existing audits)
+  // 2. Merge Audits (preserve Admin-cleaned category/district/repName & offload photos to separate keys)
   const auditMap = new Map<string, AuditRecord>();
-  current.audits.forEach((a) => auditMap.set(a.id, a));
+  const photosToOffload = new Map<string, string>();
+
+  current.audits.forEach((a) => {
+    if (a.photoData) {
+      photosToOffload.set(a.id, a.photoData);
+    }
+    auditMap.set(a.id, {
+      ...a,
+      hasPhoto: Boolean(a.hasPhoto || a.photoData),
+      photoData: undefined,
+    });
+  });
+
   let addedAuditsCount = 0;
   incomingAudits.forEach((a) => {
     const existing = auditMap.get(a.id);
+    const hasPhoto = Boolean(a.hasPhoto || a.photoData || existing?.hasPhoto);
+    if (a.photoData && !existing?.hasPhoto) {
+      photosToOffload.set(a.id, a.photoData);
+    }
     if (!existing) {
       addedAuditsCount++;
       auditMap.set(a.id, {
         ...a,
         district: resolveDistrictAlias(a.district) || a.district,
         repName: resolveRepAlias(a.repName) || a.repName,
+        hasPhoto,
+        photoData: undefined,
         synced: true,
       });
     } else {
@@ -843,10 +991,21 @@ export async function syncCentralDataAsync(
         category: existing.category || a.category,
         district: resolveDistrictAlias(existing.district || a.district) || existing.district,
         repName: resolveRepAlias(existing.repName || a.repName) || existing.repName,
+        hasPhoto,
+        photoData: undefined,
         synced: true,
       });
     }
   });
+
+  // Persist new/migrated photos into individual Redis keys in parallel batches
+  if (photosToOffload.size > 0) {
+    const entries = Array.from(photosToOffload.entries());
+    for (let i = 0; i < entries.length; i += 10) {
+      const batch = entries.slice(i, i + 10);
+      await Promise.all(batch.map(([id, data]) => saveAuditPhotoAsync(id, data)));
+    }
+  }
 
   // 3. Merge Custom Categories (Only allowed if admin or category creation is unlocked for reps)
   const categoryMap = new Map<string, CustomCategoryEntry>();

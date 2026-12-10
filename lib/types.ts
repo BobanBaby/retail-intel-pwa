@@ -102,6 +102,7 @@ export interface AuditRecord {
   shelfPosition: ShelfPosition;
   turnoverSpeed: TurnoverSpeed;
   photoData?: string;
+  hasPhoto?: boolean;
   tags: string[];
   notes?: string;
   createdAt: string;
