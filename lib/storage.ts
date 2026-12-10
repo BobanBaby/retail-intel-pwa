@@ -618,15 +618,33 @@ export function getStores(): Store[] {
   }
 }
 
+function safeLocalSetItem(key: string, value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    console.warn("localStorage quota exceeded, pruning synced photo cache:", err);
+    try {
+      const rawAudits = localStorage.getItem(AUDITS_STORAGE_KEY);
+      if (rawAudits) {
+        const parsed = JSON.parse(rawAudits) as AuditRecord[];
+        const pruned = parsed.map((a) => (a.synced && a.photoData ? { ...a, photoData: undefined } : a));
+        localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(pruned));
+      }
+      localStorage.setItem(key, value);
+    } catch (retryErr) {
+      console.error("Failed to persist to localStorage even after pruning:", retryErr);
+    }
+  }
+}
+
 export function saveStore(store: Store): Store[] {
   const current = getStores();
   const exists = current.find((s) => s.id === store.id);
   const updated = exists
     ? current.map((s) => (s.id === store.id ? store : s))
     : [store, ...current];
-  if (typeof window !== "undefined") {
-    localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(updated));
-  }
+  safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(updated));
   return updated;
 }
 
@@ -648,9 +666,7 @@ export function getAudits(): AuditRecord[] {
 export function saveAudit(audit: AuditRecord): AuditRecord[] {
   const current = getAudits();
   const updated = [audit, ...current];
-  if (typeof window !== "undefined") {
-    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(updated));
-  }
+  safeLocalSetItem(AUDITS_STORAGE_KEY, JSON.stringify(updated));
   return updated;
 }
 

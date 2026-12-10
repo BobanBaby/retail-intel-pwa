@@ -28,6 +28,7 @@ import {
   CustomBrandEntry,
   CustomCategoryEntry,
   KERALA_DISTRICTS,
+  normalizeKeralaDistrict,
   PRODUCT_CATEGORIES,
   ProductCategoryConfig,
   ShelfPosition,
@@ -120,12 +121,19 @@ export default function AuditForm({
     }
   }, [preselectedStoreId]);
 
+  const normalizeValidSelectDistrict = (raw?: string): string => {
+    const norm = normalizeKeralaDistrict(raw);
+    if ((KERALA_DISTRICTS as readonly string[]).includes(norm)) return norm;
+    if (norm === "Other") return "Other";
+    return "Ernakulam";
+  };
+
   const [showNewStoreModal, setShowNewStoreModal] = useState(false);
   const [newStoreName, setNewStoreName] = useState("");
   const [newStoreType, setNewStoreType] = useState<StoreType>("Salon / Parlour");
   const [newStoreDistrict, setNewStoreDistrict] = useState<string>(() => {
     if (typeof window !== "undefined") {
-      return localStorage.getItem("fieldintel_last_district") || "Ernakulam";
+      return normalizeValidSelectDistrict(localStorage.getItem("fieldintel_last_district") || "Ernakulam");
     }
     return "Ernakulam";
   });
@@ -134,6 +142,9 @@ export default function AuditForm({
   const [newStoreOwner, setNewStoreOwner] = useState("");
   const [newStorePhone, setNewStorePhone] = useState("");
   const [newStoreGps, setNewStoreGps] = useState<{ lat: number; lng: number } | null>(null);
+  const [newStoreError, setNewStoreError] = useState<string | null>(null);
+  const newStoreNameRef = useRef<HTMLInputElement>(null);
+  const newStoreAreaRef = useRef<HTMLInputElement>(null);
   const submitModeRef = useRef<"normal" | "another_sku">("normal");
   const formTopRef = useRef<HTMLDivElement>(null);
   const mrpInputRef = useRef<HTMLInputElement>(null);
@@ -814,9 +825,10 @@ export default function AuditForm({
       if (d.ownerName) setNewStoreOwner(d.ownerName.trim());
       if (d.phone) setNewStorePhone(d.phone.replace(/\D/g, "").slice(0, 12));
       if (d.type && STORE_TYPES.includes(d.type)) setNewStoreType(d.type);
-      if (d.district) setNewStoreDistrict(d.district);
+      if (d.district) setNewStoreDistrict(normalizeValidSelectDistrict(d.district));
       if (d.area) setNewStoreArea(d.area.trim());
       setNewStoreState("Kerala");
+      setNewStoreError(null);
 
       setStoreScanStatus({
         type: "success",
@@ -957,11 +969,23 @@ export default function AuditForm({
     }
   };
 
-  // Handle Add New Store
+  // Handle Add New Store (explicit inline validation so mobile browsers never fail silently)
   const handleCreateStore = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStoreName.trim()) return;
-    const chosenDistrict = newStoreDistrict.trim() || "Ernakulam";
+    setNewStoreError(null);
+    if (!newStoreName.trim()) {
+      setNewStoreError("Please enter the Shop Name.");
+      newStoreNameRef.current?.focus();
+      newStoreNameRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (!newStoreArea.trim()) {
+      setNewStoreError("Please enter the Area / Street (e.g. Edappally, Town).");
+      newStoreAreaRef.current?.focus();
+      newStoreAreaRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const chosenDistrict = normalizeValidSelectDistrict(newStoreDistrict);
     const newStore: Store = {
       id: "str-" + Date.now().toString(36),
       name: newStoreName.trim(),
@@ -2804,231 +2828,254 @@ export default function AuditForm({
       {/* MODAL: ADD SHOP */}
       {showNewStoreModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl p-4 sm:p-5 max-w-sm w-full shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-3">
+          <div className="bg-white rounded-2xl max-w-sm w-full shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between p-4 pb-3 border-b border-slate-100 shrink-0">
               <h3 className="text-sm font-bold text-slate-900">Add New Retail Shop</h3>
               <button
-                onClick={() => setShowNewStoreModal(false)}
-                className="text-slate-400 hover:text-slate-600"
+                type="button"
+                onClick={() => {
+                  setNewStoreError(null);
+                  setShowNewStoreModal(false);
+                }}
+                className="text-slate-400 hover:text-slate-600 p-1"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* AI VISION: SCAN SHOP BOARD / VISITING CARD */}
-            <div className="mb-3 bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-bold text-indigo-900 flex items-center space-x-1">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <span>Scan Shop Board / Card (Experimental)</span>
-                  </span>
-                  <span className="text-[10px] text-indigo-700 block">
-                    Experimental trial — use with caution. Verify auto-filled details.
-                  </span>
-                </div>
-                <div className="flex items-center space-x-1 shrink-0">
-                  <label
-                    className={`cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-2 py-1.5 rounded-lg flex items-center space-x-1 shadow-2xs transition ${
-                      scanningStore ? "opacity-70 pointer-events-none" : ""
-                    }`}
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>{scanningStore ? "..." : "Camera"}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={handleScanStoreImage}
-                      disabled={scanningStore}
-                      className="hidden"
-                    />
-                  </label>
-                  <label
-                    className={`cursor-pointer bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-800 text-[11px] font-bold px-2 py-1.5 rounded-lg flex items-center space-x-1 transition ${
-                      scanningStore ? "opacity-70 pointer-events-none" : ""
-                    }`}
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Gallery</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleScanStoreImage}
-                      disabled={scanningStore}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              </div>
-              {storeScanStatus && (
-                <p
-                  className={`mt-1.5 text-[10px] font-semibold ${
-                    storeScanStatus.type === "success" ? "text-emerald-700" : "text-rose-600"
-                  }`}
-                >
-                  {storeScanStatus.text}
-                </p>
-              )}
-            </div>
-
-            <form onSubmit={handleCreateStore} className="space-y-3">
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Shop Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newStoreName}
-                  onChange={(e) => setNewStoreName(e.target.value)}
-                  placeholder="e.g. Royal Beauty Centre, City Salon"
-                  className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2"
-                />
-              </div>
-
-              {/* Fuzzy Duplicate Shop Warning */}
-              {potentialDuplicateStores.length > 0 && (
-                <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 space-y-1.5">
-                  <div className="flex items-center space-x-1.5 text-[11px] font-bold text-amber-900">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>Possible Existing Shop Found — Tap to Select Instead:</span>
-                  </div>
-                  <div className="space-y-1">
-                    {potentialDuplicateStores.map((dup) => (
-                      <button
-                        key={dup.id}
-                        type="button"
-                        onClick={() => {
-                          selectStore(dup.id);
-                          setShowNewStoreModal(false);
-                          setShowStoreSearchModal(false);
-                          setNewStoreName("");
-                        }}
-                        className="w-full text-left bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between transition"
+            <form onSubmit={handleCreateStore} noValidate className="flex flex-col flex-1 min-h-0">
+              <div className="p-4 space-y-3 overflow-y-auto flex-1">
+                {/* AI VISION: SCAN SHOP BOARD / VISITING CARD */}
+                <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold text-indigo-900 flex items-center space-x-1">
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        <span>Scan Shop Board / Card (Experimental)</span>
+                      </span>
+                      <span className="text-[10px] text-indigo-700 block">
+                        Experimental trial — use with caution. Verify auto-filled details.
+                      </span>
+                    </div>
+                    <div className="flex items-center space-x-1 shrink-0">
+                      <label
+                        className={`cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold px-2 py-1.5 rounded-lg flex items-center space-x-1 shadow-2xs transition ${
+                          scanningStore ? "opacity-70 pointer-events-none" : ""
+                        }`}
                       >
-                        <div className="min-w-0 pr-2">
-                          <span className="text-xs font-bold text-slate-900 block truncate">
-                            {dup.name}
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>{scanningStore ? "..." : "Camera"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={handleScanStoreImage}
+                          disabled={scanningStore}
+                          className="hidden"
+                        />
+                      </label>
+                      <label
+                        className={`cursor-pointer bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-800 text-[11px] font-bold px-2 py-1.5 rounded-lg flex items-center space-x-1 transition ${
+                          scanningStore ? "opacity-70 pointer-events-none" : ""
+                        }`}
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Gallery</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleScanStoreImage}
+                          disabled={scanningStore}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  {storeScanStatus && (
+                    <p
+                      className={`mt-1.5 text-[10px] font-semibold ${
+                        storeScanStatus.type === "success" ? "text-emerald-700" : "text-rose-600"
+                      }`}
+                    >
+                      {storeScanStatus.text}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                    Shop Name *
+                  </label>
+                  <input
+                    ref={newStoreNameRef}
+                    type="text"
+                    value={newStoreName}
+                    onChange={(e) => {
+                      setNewStoreName(e.target.value);
+                      if (newStoreError) setNewStoreError(null);
+                    }}
+                    placeholder="e.g. Royal Beauty Centre, City Salon"
+                    className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+
+                {/* Fuzzy Duplicate Shop Warning */}
+                {potentialDuplicateStores.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 space-y-1.5">
+                    <div className="flex items-center space-x-1.5 text-[11px] font-bold text-amber-900">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>Possible Existing Shop Found — Tap to Select Instead:</span>
+                    </div>
+                    <div className="space-y-1">
+                      {potentialDuplicateStores.map((dup) => (
+                        <button
+                          key={dup.id}
+                          type="button"
+                          onClick={() => {
+                            selectStore(dup.id);
+                            setNewStoreError(null);
+                            setShowNewStoreModal(false);
+                            setShowStoreSearchModal(false);
+                            setNewStoreName("");
+                          }}
+                          className="w-full text-left bg-white hover:bg-amber-100/70 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between transition"
+                        >
+                          <div className="min-w-0 pr-2">
+                            <span className="text-xs font-bold text-slate-900 block truncate">
+                              {dup.name}
+                            </span>
+                            <span className="text-[10px] text-slate-500 block truncate">
+                              {dup.district} &bull; {dup.area}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-bold text-blue-600 shrink-0">
+                            Use This &rarr;
                           </span>
-                          <span className="text-[10px] text-slate-500 block truncate">
-                            {dup.district} &bull; {dup.area}
-                          </span>
-                        </div>
-                        <span className="text-[10px] font-bold text-blue-600 shrink-0">
-                          Use This &rarr;
-                        </span>
-                      </button>
-                    ))}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Owner Name
+                    </label>
+                    <input
+                      type="text"
+                      value={newStoreOwner}
+                      onChange={(e) => setNewStoreOwner(e.target.value)}
+                      placeholder="e.g. Ramesh Kumar"
+                      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      Phone / Tel
+                    </label>
+                    <input
+                      type="tel"
+                      value={newStorePhone}
+                      onChange={(e) => setNewStorePhone(e.target.value)}
+                      placeholder="e.g. 9847012345"
+                      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
+                    />
                   </div>
                 </div>
-              )}
 
-              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                    Owner Name
-                  </label>
-                  <input
-                    type="text"
-                    value={newStoreOwner}
-                    onChange={(e) => setNewStoreOwner(e.target.value)}
-                    placeholder="e.g. Ramesh Kumar"
-                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                    Phone / Tel
-                  </label>
-                  <input
-                    type="tel"
-                    value={newStorePhone}
-                    onChange={(e) => setNewStorePhone(e.target.value)}
-                    placeholder="e.g. 9847012345"
-                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Channel Type
-                </label>
-                <select
-                  value={newStoreType}
-                  onChange={(e) => setNewStoreType(e.target.value as StoreType)}
-                  className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2"
-                >
-                  {STORE_TYPES.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                    District (Kerala) *
+                    Channel Type
                   </label>
                   <select
-                    required
-                    value={newStoreDistrict}
-                    onChange={(e) => setNewStoreDistrict(e.target.value)}
-                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-medium"
+                    value={newStoreType}
+                    onChange={(e) => setNewStoreType(e.target.value as StoreType)}
+                    className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2"
                   >
-                    {KERALA_DISTRICTS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
+                    {STORE_TYPES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
                       </option>
                     ))}
-                    <option value="Other">Other / Outside Kerala</option>
                   </select>
                 </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      District (Kerala) *
+                    </label>
+                    <select
+                      value={normalizeValidSelectDistrict(newStoreDistrict)}
+                      onChange={(e) => setNewStoreDistrict(e.target.value)}
+                      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white font-medium"
+                    >
+                      {KERALA_DISTRICTS.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                      <option value="Other">Other / Outside Kerala</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                      State
+                    </label>
+                    <input
+                      type="text"
+                      value={newStoreState}
+                      onChange={(e) => setNewStoreState(e.target.value)}
+                      placeholder="Kerala"
+                      className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                    State
+                    Area / Street *
                   </label>
                   <input
+                    ref={newStoreAreaRef}
                     type="text"
-                    value={newStoreState}
-                    onChange={(e) => setNewStoreState(e.target.value)}
-                    placeholder="Kerala"
+                    value={newStoreArea}
+                    onChange={(e) => {
+                      setNewStoreArea(e.target.value);
+                      if (newStoreError) setNewStoreError(null);
+                    }}
+                    placeholder="e.g. Edappally, MG Road"
                     className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="text-[11px] font-semibold text-slate-600 block mb-1">
-                  Area / Street *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newStoreArea}
-                  onChange={(e) => setNewStoreArea(e.target.value)}
-                  placeholder="e.g. Edappally, MG Road"
-                  className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1.5"
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end space-x-2">
-                <button
-                  type="button"
-                  onClick={() => setShowNewStoreModal(false)}
-                  className="text-xs px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-lg"
-                >
-                  Add &amp; Select
-                </button>
+              {/* Sticky Footer with Clear Validation Message */}
+              <div className="p-3.5 border-t border-slate-200 bg-slate-50 shrink-0 space-y-2">
+                {newStoreError && (
+                  <p className="text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    {newStoreError}
+                  </p>
+                )}
+                <div className="flex justify-end space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewStoreError(null);
+                      setShowNewStoreModal(false);
+                    }}
+                    className="text-xs px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-200/70 font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="text-xs bg-blue-600 hover:bg-blue-700 text-white font-bold px-4 py-2 rounded-lg shadow-xs"
+                  >
+                    Add &amp; Select
+                  </button>
+                </div>
               </div>
             </form>
           </div>
