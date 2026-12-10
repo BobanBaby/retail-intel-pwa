@@ -206,14 +206,14 @@ export async function deleteCategoryFromNetwork(
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.categories && typeof window !== "undefined") {
-        localStorage.setItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(data.categories));
+      if (data.categories) {
+        safeLocalSetItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(data.categories));
       }
-      if (data.brands && typeof window !== "undefined") {
-        localStorage.setItem(CUSTOM_BRANDS_KEY, JSON.stringify(data.brands));
+      if (data.brands) {
+        safeLocalSetItem(CUSTOM_BRANDS_KEY, JSON.stringify(data.brands));
       }
-      if (data.audits && typeof window !== "undefined") {
-        localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
+      if (data.audits) {
+        saveAuditsToLocalCache(data.audits);
       }
       return {
         success: true,
@@ -249,8 +249,8 @@ export async function reassignAuditCategory(
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.audits && typeof window !== "undefined") {
-        localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
+      if (data.audits) {
+        saveAuditsToLocalCache(data.audits);
       }
       return { success: true, audits: data.audits };
     }
@@ -263,9 +263,7 @@ export async function reassignAuditCategory(
 export async function deleteStoreFromNetwork(storeId: string): Promise<{ success: boolean; stores: Store[] }> {
   const current = getStores();
   const updated = current.filter((s) => s.id !== storeId);
-  if (typeof window !== "undefined") {
-    localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(updated));
-  }
+  safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(updated));
   try {
     const res = await fetch("/api/sync", {
       method: "POST",
@@ -274,8 +272,8 @@ export async function deleteStoreFromNetwork(storeId: string): Promise<{ success
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.stores && typeof window !== "undefined") {
-        localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
+      if (data.stores) {
+        safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
       }
       return { success: true, stores: data.stores || updated };
     }
@@ -295,8 +293,8 @@ export async function deleteAuditFromNetwork(auditId: string): Promise<{ success
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.audits && typeof window !== "undefined") {
-        localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
+      if (data.audits) {
+        saveAuditsToLocalCache(data.audits);
       }
       return { success: true, audits: data.audits || updated };
     }
@@ -366,10 +364,8 @@ export async function mergeDistrictOnNetwork(
       : s
   );
 
-  if (typeof window !== "undefined") {
-    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(updatedAudits));
-    localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(updatedStores));
-  }
+  saveAuditsToLocalCache(updatedAudits);
+  safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(updatedStores));
 
   try {
     const res = await fetch("/api/sync", {
@@ -383,10 +379,8 @@ export async function mergeDistrictOnNetwork(
     });
     if (res.ok) {
       const data = await res.json();
-      if (typeof window !== "undefined") {
-        if (data.audits) localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
-        if (data.stores) localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
-      }
+      if (data.audits) saveAuditsToLocalCache(data.audits);
+      if (data.stores) safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
       return {
         success: true,
         audits: data.audits || updatedAudits,
@@ -413,10 +407,8 @@ export async function mergeRepOnNetwork(
     (s.addedByRep || "").trim().toLowerCase() === srcKey ? { ...s, addedByRep: cleanTarget } : s
   );
 
-  if (typeof window !== "undefined") {
-    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(updatedAudits));
-    localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(updatedStores));
-  }
+  saveAuditsToLocalCache(updatedAudits);
+  safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(updatedStores));
 
   try {
     const res = await fetch("/api/sync", {
@@ -430,10 +422,8 @@ export async function mergeRepOnNetwork(
     });
     if (res.ok) {
       const data = await res.json();
-      if (typeof window !== "undefined") {
-        if (data.audits) localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
-        if (data.stores) localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
-      }
+      if (data.audits) saveAuditsToLocalCache(data.audits);
+      if (data.stores) safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
       return {
         success: true,
         audits: data.audits || updatedAudits,
@@ -641,6 +631,14 @@ function safeLocalSetItem(key: string, value: string): boolean {
   }
 }
 
+function saveAuditsToLocalCache(audits: AuditRecord[]): void {
+  if (typeof window === "undefined") return;
+  if (!safeLocalSetItem(AUDITS_STORAGE_KEY, JSON.stringify(audits))) {
+    const slimAudits = audits.map((a) => ({ ...a, photoData: undefined }));
+    safeLocalSetItem(AUDITS_STORAGE_KEY, JSON.stringify(slimAudits));
+  }
+}
+
 export function saveStore(store: Store): Store[] {
   const current = getStores();
   const exists = current.find((s) => s.id === store.id);
@@ -676,9 +674,7 @@ export function saveAudit(audit: AuditRecord): AuditRecord[] {
 export function deleteAudit(id: string): AuditRecord[] {
   const current = getAudits();
   const updated = current.filter((a) => a.id !== id);
-  if (typeof window !== "undefined") {
-    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(updated));
-  }
+  saveAuditsToLocalCache(updated);
   return updated;
 }
 
@@ -708,9 +704,7 @@ export async function updateAuditOnNetwork(
     };
   });
 
-  if (typeof window !== "undefined") {
-    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(local));
-  }
+  saveAuditsToLocalCache(local);
 
   try {
     await fetch("/api/sync", {
