@@ -738,68 +738,86 @@ export async function syncWithCentralRepo(
   const localCategories = getCustomCategories();
   const localBrands = getCustomBrands();
 
+  // Only upload unsynced audits (avoids re-uploading old photos and hitting Vercel's 4.5MB HTTP 413 limit)
+  const unsyncedAudits = localAudits.filter((a) => !a.synced);
+  const BATCH_SIZE = 5;
+  const auditBatches: AuditRecord[][] = [];
+  if (unsyncedAudits.length === 0) {
+    auditBatches.push([]);
+  } else {
+    for (let i = 0; i < unsyncedAudits.length; i += BATCH_SIZE) {
+      auditBatches.push(unsyncedAudits.slice(i, i + BATCH_SIZE));
+    }
+  }
+
   let postError = "";
   try {
-    const res = await fetch("/api/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        audits: localAudits,
-        stores: localStores,
-        categories: localCategories,
-        brands: localBrands,
-        repName: repName || "",
-        isAdmin: isAdmin,
-      }),
-    });
+    let finalData: any = null;
+    for (let idx = 0; idx < auditBatches.length; idx++) {
+      const isLastBatch = idx === auditBatches.length - 1;
+      const res = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          audits: auditBatches[idx],
+          stores: isLastBatch ? localStores : [],
+          categories: isLastBatch ? localCategories : [],
+          brands: isLastBatch ? localBrands : [],
+          repName: repName || "",
+          isAdmin: isAdmin,
+        }),
+      });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && data.audits && data.stores) {
-        if (typeof window !== "undefined") {
-          // For admin or large datasets, strip photoData from localStorage copy if it exceeds quota
-          if (!safeLocalSetItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits))) {
-            const slimAudits = (data.audits as AuditRecord[]).map((a) => ({
-              ...a,
-              photoData: undefined,
-            }));
-            safeLocalSetItem(AUDITS_STORAGE_KEY, JSON.stringify(slimAudits));
-          }
-          safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
-          if (data.categories) {
-            safeLocalSetItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(data.categories));
-          }
-          if (data.brands) {
-            safeLocalSetItem(CUSTOM_BRANDS_KEY, JSON.stringify(data.brands));
-          }
-          if (data.allowRepAddCategory !== undefined) {
-            safeLocalSetItem(
-              ALLOW_REP_CATEGORY_KEY,
-              data.allowRepAddCategory ? "true" : "false"
-            );
-          }
-          if (!isAdmin && data.resolvedRepName) {
-            safeLocalSetItem("fieldintel_active_rep_v3", data.resolvedRepName);
-          }
-        }
-        return {
-          success: true,
-          audits: data.audits,
-          stores: data.stores,
-          categories: data.categories || [],
-          brands: data.brands || [],
-          allowRepAddCategory: Boolean(data.allowRepAddCategory),
-          resolvedRepName: !isAdmin ? data.resolvedRepName : undefined,
-          message: isAdmin
-            ? `Admin: Synced ${data.totalAudits} total audits across all reps!`
-            : `Synced your territory audits to Central Repository!`,
-        };
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        postError = errJson?.error || `HTTP ${res.status}`;
+        console.warn("POST /api/sync failed:", postError);
+        finalData = null;
+        break;
       }
-      postError = data?.error || "Sync returned unexpected response";
-    } else {
-      const errJson = await res.json().catch(() => null);
-      postError = errJson?.error || `HTTP ${res.status}`;
-      console.warn("POST /api/sync failed:", postError);
+
+      const data = await res.json();
+      if (!data.success || !data.audits || !data.stores) {
+        postError = data?.error || "Sync returned unexpected response";
+        finalData = null;
+        break;
+      }
+      finalData = data;
+    }
+
+    if (finalData) {
+      const data = finalData;
+      if (typeof window !== "undefined") {
+        saveAuditsToLocalCache(data.audits);
+        safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
+        if (data.categories) {
+          safeLocalSetItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(data.categories));
+        }
+        if (data.brands) {
+          safeLocalSetItem(CUSTOM_BRANDS_KEY, JSON.stringify(data.brands));
+        }
+        if (data.allowRepAddCategory !== undefined) {
+          safeLocalSetItem(
+            ALLOW_REP_CATEGORY_KEY,
+            data.allowRepAddCategory ? "true" : "false"
+          );
+        }
+        if (!isAdmin && data.resolvedRepName) {
+          safeLocalSetItem("fieldintel_active_rep_v3", data.resolvedRepName);
+        }
+      }
+      return {
+        success: true,
+        audits: data.audits,
+        stores: data.stores,
+        categories: data.categories || [],
+        brands: data.brands || [],
+        allowRepAddCategory: Boolean(data.allowRepAddCategory),
+        resolvedRepName: !isAdmin ? data.resolvedRepName : undefined,
+        message: isAdmin
+          ? `Admin: Synced ${data.totalAudits} total audits across all reps!`
+          : `Synced your territory audits to Central Repository!`,
+      };
     }
   } catch (err: any) {
     postError = err?.message || "Network error";
