@@ -618,10 +618,11 @@ export function getStores(): Store[] {
   }
 }
 
-function safeLocalSetItem(key: string, value: string): void {
-  if (typeof window === "undefined") return;
+function safeLocalSetItem(key: string, value: string): boolean {
+  if (typeof window === "undefined") return true;
   try {
     localStorage.setItem(key, value);
+    return true;
   } catch (err) {
     console.warn("localStorage quota exceeded, pruning synced photo cache:", err);
     try {
@@ -632,8 +633,10 @@ function safeLocalSetItem(key: string, value: string): void {
         localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(pruned));
       }
       localStorage.setItem(key, value);
+      return true;
     } catch (retryErr) {
       console.error("Failed to persist to localStorage even after pruning:", retryErr);
+      return false;
     }
   }
 }
@@ -759,22 +762,29 @@ export async function syncWithCentralRepo(
       const data = await res.json();
       if (data.success && data.audits && data.stores) {
         if (typeof window !== "undefined") {
-          localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits));
-          localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
+          // For admin or large datasets, strip photoData from localStorage copy if it exceeds quota
+          if (!safeLocalSetItem(AUDITS_STORAGE_KEY, JSON.stringify(data.audits))) {
+            const slimAudits = (data.audits as AuditRecord[]).map((a) => ({
+              ...a,
+              photoData: undefined,
+            }));
+            safeLocalSetItem(AUDITS_STORAGE_KEY, JSON.stringify(slimAudits));
+          }
+          safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
           if (data.categories) {
-            localStorage.setItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(data.categories));
+            safeLocalSetItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(data.categories));
           }
           if (data.brands) {
-            localStorage.setItem(CUSTOM_BRANDS_KEY, JSON.stringify(data.brands));
+            safeLocalSetItem(CUSTOM_BRANDS_KEY, JSON.stringify(data.brands));
           }
           if (data.allowRepAddCategory !== undefined) {
-            localStorage.setItem(
+            safeLocalSetItem(
               ALLOW_REP_CATEGORY_KEY,
               data.allowRepAddCategory ? "true" : "false"
             );
           }
           if (!isAdmin && data.resolvedRepName) {
-            localStorage.setItem("fieldintel_active_rep_v3", data.resolvedRepName);
+            safeLocalSetItem("fieldintel_active_rep_v3", data.resolvedRepName);
           }
         }
         return {
@@ -792,22 +802,18 @@ export async function syncWithCentralRepo(
       }
     }
   } catch (err) {
-    console.warn("Server sync unreachable, marking local audits as synced:", err);
+    console.warn("Server sync unreachable, keeping local audits queued:", err);
   }
 
-  // Fallback offline sync
-  const updated = localAudits.map((a) => ({ ...a, synced: true }));
-  if (typeof window !== "undefined") {
-    localStorage.setItem(AUDITS_STORAGE_KEY, JSON.stringify(updated));
-  }
+  // Server unreachable or failed: keep audits queued (do not falsely mark synced)
   return {
-    success: true,
-    audits: updated,
+    success: false,
+    audits: localAudits,
     stores: localStores,
     categories: localCategories,
     brands: localBrands,
     allowRepAddCategory: getAllowRepAddCategory(),
-    message: "Audits marked synced locally.",
+    message: "Server sync failed or offline. Local audits remain queued for retry.",
   };
 }
 

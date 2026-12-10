@@ -30,10 +30,12 @@ export interface CentralData {
   lastUpdated: string;
 }
 
-// In-memory cache for serverless invocation lifecycle
+// In-memory cache for serverless invocation lifecycle (short TTL for read deduplication only)
 let memoryCache: CentralData | null = null;
 let lastCacheFetchTime = 0;
-const CACHE_TTL_MS = 25000; // 25 seconds in-memory TTL on serverless container
+const CACHE_TTL_MS = 3000; // 3 seconds max read cache on serverless container
+const UPSTASH_TIMEOUT_MS = 12000; // 12s timeout for multi-MB JSON payloads
+const LOCK_KEY = "fieldintel_central_lock";
 
 // Dynamic Redis / KV credential resolver (supports all Vercel KV, Upstash, and REDIS_URL formats)
 function getRedisCredentials(): { url: string; token: string } | null {
@@ -85,40 +87,44 @@ export function isCloudStorageConfigured(): boolean {
 }
 
 // Helper: load from Upstash Redis / Vercel KV if configured
-async function loadFromUpstash(): Promise<CentralData | null> {
+async function loadFromUpstash(): Promise<
+  { ok: true; data: CentralData | null } | { ok: false; error: string }
+> {
   const creds = getRedisCredentials();
-  if (!creds) return null;
+  if (!creds) return { ok: false, error: "Cloud storage not configured" };
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  const timeoutId = setTimeout(() => controller.abort(), UPSTASH_TIMEOUT_MS);
   try {
     const res = await fetch(`${creds.url}/get/fieldintel_central_data`, {
       headers: { Authorization: `Bearer ${creds.token}` },
       cache: "no-store",
       signal: controller.signal,
     });
-    if (res.ok) {
-      const json = await res.json();
-      if (json.result) {
-        const parsed = typeof json.result === "string" ? JSON.parse(json.result) : json.result;
-        return parsed;
-      }
+    if (!res.ok) {
+      return { ok: false, error: `Upstash HTTP ${res.status}` };
     }
-  } catch (err) {
+    const json = await res.json();
+    if (json.result) {
+      const parsed = typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+      return { ok: true, data: parsed };
+    }
+    return { ok: true, data: null };
+  } catch (err: any) {
     console.warn("Upstash Redis load failed:", err);
+    return { ok: false, error: err?.message || "Upstash Redis load failed" };
   } finally {
     clearTimeout(timeoutId);
   }
-  return null;
 }
 
 // Helper: save to Upstash Redis / Vercel KV if configured
-async function saveToUpstash(data: CentralData): Promise<boolean> {
+async function saveToUpstash(data: CentralData): Promise<{ ok: boolean; error?: string }> {
   const creds = getRedisCredentials();
-  if (!creds) return false;
+  if (!creds) return { ok: false, error: "Cloud storage not configured" };
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  const timeoutId = setTimeout(() => controller.abort(), UPSTASH_TIMEOUT_MS);
   try {
     const res = await fetch(`${creds.url}/set/fieldintel_central_data`, {
       method: "POST",
@@ -129,12 +135,86 @@ async function saveToUpstash(data: CentralData): Promise<boolean> {
       body: JSON.stringify(data),
       signal: controller.signal,
     });
-    return res.ok;
-  } catch (err) {
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      return { ok: false, error: `Upstash save HTTP ${res.status}: ${errText}` };
+    }
+    return { ok: true };
+  } catch (err: any) {
     console.warn("Upstash Redis save failed:", err);
-    return false;
+    return { ok: false, error: err?.message || "Upstash Redis save failed" };
   } finally {
     clearTimeout(timeoutId);
+  }
+}
+
+// Distributed lock around read-modify-write operations to prevent multi-container overwrites
+async function withCloudWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const creds = getRedisCredentials();
+  if (!creds) {
+    return fn();
+  }
+
+  const lockToken = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  let acquired = false;
+  const maxAttempts = 10;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    try {
+      const res = await fetch(`${creds.url}/set/${LOCK_KEY}/${lockToken}/NX/PX/15000`, {
+        headers: { Authorization: `Bearer ${creds.token}` },
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.result === "OK") {
+          acquired = true;
+          break;
+        }
+      }
+    } catch {
+      // transient error; retry briefly
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    const jitterMs = 200 + Math.floor(Math.random() * 200);
+    await new Promise((r) => setTimeout(r, jitterMs));
+  }
+
+  if (!acquired) {
+    throw new Error("Central database is busy syncing another submission. Please try again.");
+  }
+
+  try {
+    return await fn();
+  } finally {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    try {
+      await fetch(`${creds.url}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify([
+          "EVAL",
+          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+          "1",
+          LOCK_KEY,
+          lockToken,
+        ]),
+        signal: controller.signal,
+      });
+    } catch {
+      // Lock has 15s PX TTL as safety fallback
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 }
 
@@ -170,18 +250,49 @@ function saveLocalFile(data: CentralData) {
   }
 }
 
-export async function getCentralDataAsync(forceRefresh = false): Promise<CentralData> {
-  // If memory cache is fresh (within TTL) and not forced, return immediately (0 Redis bandwidth)
+export async function getCentralDataAsync(
+  forceRefresh = false,
+  requireFreshCloud = false
+): Promise<CentralData> {
+  const cloudConfigured = isCloudStorageConfigured();
+
+  // For write operations when cloud storage is configured, NEVER use stale memoryCache or fallbacks
+  if (requireFreshCloud && cloudConfigured) {
+    const upstashRes = await loadFromUpstash();
+    if (!upstashRes.ok) {
+      throw new Error(`Cloud database unreachable (${upstashRes.error}); write aborted to prevent data loss.`);
+    }
+    if (upstashRes.data) {
+      memoryCache = upstashRes.data;
+      lastCacheFetchTime = Date.now();
+      return upstashRes.data;
+    }
+    const emptyData: CentralData = {
+      stores: [],
+      audits: [],
+      customCategories: [],
+      customBrands: [],
+      adminPin: "9999",
+      lastUpdated: new Date().toISOString(),
+    };
+    memoryCache = emptyData;
+    lastCacheFetchTime = Date.now();
+    return emptyData;
+  }
+
+  // If memory cache is fresh (within short TTL) and not forced, return immediately
   if (!forceRefresh && memoryCache && (Date.now() - lastCacheFetchTime < CACHE_TTL_MS)) {
     return memoryCache;
   }
 
   // 1. Try Upstash Redis / Vercel KV if configured
-  const upstashData = await loadFromUpstash();
-  if (upstashData) {
-    memoryCache = upstashData;
-    lastCacheFetchTime = Date.now();
-    return upstashData;
+  if (cloudConfigured) {
+    const upstashRes = await loadFromUpstash();
+    if (upstashRes.ok && upstashRes.data) {
+      memoryCache = upstashRes.data;
+      lastCacheFetchTime = Date.now();
+      return upstashRes.data;
+    }
   }
 
   // 2. Try in-memory cache
@@ -208,10 +319,15 @@ export async function getCentralDataAsync(forceRefresh = false): Promise<Central
 }
 
 export async function saveCentralDataAsync(data: CentralData): Promise<void> {
+  if (isCloudStorageConfigured()) {
+    const saveRes = await saveToUpstash(data);
+    if (!saveRes.ok) {
+      throw new Error(`Failed to persist to cloud database (${saveRes.error})`);
+    }
+  }
   memoryCache = data;
   lastCacheFetchTime = Date.now();
   saveLocalFile(data);
-  await saveToUpstash(data);
 }
 
 // Synchronous fallbacks for backwards compatibility
@@ -228,268 +344,288 @@ export function getCentralStores(): Store[] {
 }
 
 export async function resetCentralDataAsync(): Promise<void> {
-  const cleanData: CentralData = {
-    stores: [],
-    audits: [],
-    customCategories: [],
-    customBrands: [],
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(cleanData);
+  return withCloudWriteLock(async () => {
+    const cleanData: CentralData = {
+      stores: [],
+      audits: [],
+      customCategories: [],
+      customBrands: [],
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(cleanData);
+  });
 }
 
 export async function deleteCentralBrandAsync(brandName: string, category?: string): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const targetBrand = brandName.trim().toLowerCase();
-  const targetCat = category ? category.trim().toLowerCase() : null;
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const targetBrand = brandName.trim().toLowerCase();
+    const targetCat = category ? category.trim().toLowerCase() : null;
 
-  const filteredBrands = (data.customBrands || []).filter((b) => {
-    const bName = b.brand.trim().toLowerCase();
-    const bCat = (b.category || "").trim().toLowerCase();
-    if (targetCat) {
-      return !(bName === targetBrand && bCat === targetCat);
-    }
-    return bName !== targetBrand;
+    const filteredBrands = (data.customBrands || []).filter((b) => {
+      const bName = b.brand.trim().toLowerCase();
+      const bCat = (b.category || "").trim().toLowerCase();
+      if (targetCat) {
+        return !(bName === targetBrand && bCat === targetCat);
+      }
+      return bName !== targetBrand;
+    });
+
+    const updated: CentralData = {
+      ...data,
+      customBrands: filteredBrands,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return updated;
   });
-
-  const updated: CentralData = {
-    ...data,
-    customBrands: filteredBrands,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
 }
 
 export async function deleteCentralCategoryAsync(
   categoryName: string,
   reassignToCategory?: string
 ): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const targetCat = categoryName.trim().toLowerCase();
-  const cleanReassign = reassignToCategory ? reassignToCategory.trim() : "";
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const targetCat = categoryName.trim().toLowerCase();
+    const cleanReassign = reassignToCategory ? reassignToCategory.trim() : "";
 
-  const filteredCategories = (data.customCategories || []).filter(
-    (c) => c.name.trim().toLowerCase() !== targetCat && c.id.toLowerCase() !== targetCat
-  );
+    const filteredCategories = (data.customCategories || []).filter(
+      (c) => c.name.trim().toLowerCase() !== targetCat && c.id.toLowerCase() !== targetCat
+    );
 
-  // Also remove brands belonging to this category or reassign them
-  const updatedBrands = (data.customBrands || [])
-    .map((b) => {
-      if ((b.category || "").trim().toLowerCase() === targetCat) {
-        return cleanReassign ? { ...b, category: cleanReassign } : null;
+    // Also remove brands belonging to this category or reassign them
+    const updatedBrands = (data.customBrands || [])
+      .map((b) => {
+        if ((b.category || "").trim().toLowerCase() === targetCat) {
+          return cleanReassign ? { ...b, category: cleanReassign } : null;
+        }
+        return b;
+      })
+      .filter(Boolean) as CustomBrandEntry[];
+
+    // Update audits: if reassign target provided, migrate them to the correct category
+    const updatedAudits = data.audits.map((a) => {
+      if ((a.category || "").trim().toLowerCase() === targetCat) {
+        return cleanReassign ? { ...a, category: cleanReassign } : a;
       }
-      return b;
-    })
-    .filter(Boolean) as CustomBrandEntry[];
+      return a;
+    });
 
-  // Update audits: if reassign target provided, migrate them to the correct category
-  const updatedAudits = data.audits.map((a) => {
-    if ((a.category || "").trim().toLowerCase() === targetCat) {
-      return cleanReassign ? { ...a, category: cleanReassign } : a;
-    }
-    return a;
+    const updated: CentralData = {
+      ...data,
+      audits: updatedAudits,
+      customCategories: filteredCategories,
+      customBrands: updatedBrands,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return updated;
   });
-
-  const updated: CentralData = {
-    ...data,
-    audits: updatedAudits,
-    customCategories: filteredCategories,
-    customBrands: updatedBrands,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
 }
 
 export async function updateAuditCategoryAsync(
   auditId: string,
   newCategory: string
 ): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const cleanCat = newCategory.trim();
-  const updatedAudits = data.audits.map((a) => {
-    if (a.id === auditId) {
-      return { ...a, category: cleanCat };
-    }
-    return a;
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const cleanCat = newCategory.trim();
+    const updatedAudits = data.audits.map((a) => {
+      if (a.id === auditId) {
+        return { ...a, category: cleanCat };
+      }
+      return a;
+    });
+    const updated: CentralData = {
+      ...data,
+      audits: updatedAudits,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return updated;
   });
-  const updated: CentralData = {
-    ...data,
-    audits: updatedAudits,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
 }
 
 export async function updateCentralAuditAsync(
   auditId: string,
   patch: Partial<Pick<AuditRecord, "mrp" | "shelfFacings" | "shelfPosition" | "turnoverSpeed" | "notes">>
 ): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const updatedAudits = data.audits.map((a) => {
-    if (a.id !== auditId) return a;
-    const nextMrp = patch.mrp !== undefined && patch.mrp > 0 ? patch.mrp : a.mrp;
-    const nextCustomerPrice = a.customerPrice === a.mrp ? nextMrp : a.customerPrice;
-    const nextMarginPct =
-      a.retailerCost > 0 && nextMrp > 0
-        ? parseFloat((((nextMrp - a.retailerCost) / nextMrp) * 100).toFixed(2))
-        : a.retailerMarginPct;
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const updatedAudits = data.audits.map((a) => {
+      if (a.id !== auditId) return a;
+      const nextMrp = patch.mrp !== undefined && patch.mrp > 0 ? patch.mrp : a.mrp;
+      const nextCustomerPrice = a.customerPrice === a.mrp ? nextMrp : a.customerPrice;
+      const nextMarginPct =
+        a.retailerCost > 0 && nextMrp > 0
+          ? parseFloat((((nextMrp - a.retailerCost) / nextMrp) * 100).toFixed(2))
+          : a.retailerMarginPct;
 
-    return {
-      ...a,
-      mrp: nextMrp,
-      customerPrice: nextCustomerPrice,
-      retailerMarginPct: nextMarginPct,
-      shelfFacings: patch.shelfFacings !== undefined ? patch.shelfFacings : a.shelfFacings,
-      shelfPosition: patch.shelfPosition !== undefined ? patch.shelfPosition : a.shelfPosition,
-      turnoverSpeed: patch.turnoverSpeed !== undefined ? patch.turnoverSpeed : a.turnoverSpeed,
-      notes: patch.notes !== undefined ? patch.notes : a.notes,
+      return {
+        ...a,
+        mrp: nextMrp,
+        customerPrice: nextCustomerPrice,
+        retailerMarginPct: nextMarginPct,
+        shelfFacings: patch.shelfFacings !== undefined ? patch.shelfFacings : a.shelfFacings,
+        shelfPosition: patch.shelfPosition !== undefined ? patch.shelfPosition : a.shelfPosition,
+        turnoverSpeed: patch.turnoverSpeed !== undefined ? patch.turnoverSpeed : a.turnoverSpeed,
+        notes: patch.notes !== undefined ? patch.notes : a.notes,
+      };
+    });
+
+    const updated: CentralData = {
+      ...data,
+      audits: updatedAudits,
+      lastUpdated: new Date().toISOString(),
     };
+    await saveCentralDataAsync(updated);
+    return updated;
   });
-
-  const updated: CentralData = {
-    ...data,
-    audits: updatedAudits,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
 }
 
 export async function mergeDistrictAsync(
   sourceDistrict: string,
   targetDistrict: string
 ): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const srcKey = sourceDistrict.trim().toLowerCase();
-  const cleanTarget = targetDistrict.trim();
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const srcKey = sourceDistrict.trim().toLowerCase();
+    const cleanTarget = targetDistrict.trim();
 
-  const updatedStores = data.stores.map((s) => {
-    const sDist = (s.district || "Unassigned").trim().toLowerCase();
-    if (sDist === srcKey) {
-      return {
-        ...s,
-        district: cleanTarget,
-        state: !s.state || s.state === "State" ? "Kerala" : s.state,
-      };
+    const updatedStores = data.stores.map((s) => {
+      const sDist = (s.district || "Unassigned").trim().toLowerCase();
+      if (sDist === srcKey) {
+        return {
+          ...s,
+          district: cleanTarget,
+          state: !s.state || s.state === "State" ? "Kerala" : s.state,
+        };
+      }
+      return s;
+    });
+
+    const updatedAudits = data.audits.map((a) => {
+      const aDist = (a.district || "Unassigned").trim().toLowerCase();
+      if (aDist === srcKey) {
+        return {
+          ...a,
+          district: cleanTarget,
+          state: !a.state || a.state === "State" ? "Kerala" : a.state,
+        };
+      }
+      return a;
+    });
+
+    // Persist district alias so stale rep devices cannot revert merged districts on future syncs
+    const nextDistrictAliases: Record<string, string> = { ...(data.districtAliases || {}) };
+    if (srcKey !== cleanTarget.toLowerCase()) {
+      nextDistrictAliases[srcKey] = cleanTarget;
     }
-    return s;
-  });
+    Object.keys(nextDistrictAliases).forEach((k) => {
+      if (nextDistrictAliases[k].trim().toLowerCase() === srcKey) {
+        nextDistrictAliases[k] = cleanTarget;
+      }
+    });
 
-  const updatedAudits = data.audits.map((a) => {
-    const aDist = (a.district || "Unassigned").trim().toLowerCase();
-    if (aDist === srcKey) {
-      return {
-        ...a,
-        district: cleanTarget,
-        state: !a.state || a.state === "State" ? "Kerala" : a.state,
-      };
-    }
-    return a;
+    const updated: CentralData = {
+      ...data,
+      stores: updatedStores,
+      audits: updatedAudits,
+      districtAliases: nextDistrictAliases,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return updated;
   });
-
-  // Persist district alias so stale rep devices cannot revert merged districts on future syncs
-  const nextDistrictAliases: Record<string, string> = { ...(data.districtAliases || {}) };
-  if (srcKey !== cleanTarget.toLowerCase()) {
-    nextDistrictAliases[srcKey] = cleanTarget;
-  }
-  Object.keys(nextDistrictAliases).forEach((k) => {
-    if (nextDistrictAliases[k].trim().toLowerCase() === srcKey) {
-      nextDistrictAliases[k] = cleanTarget;
-    }
-  });
-
-  const updated: CentralData = {
-    ...data,
-    stores: updatedStores,
-    audits: updatedAudits,
-    districtAliases: nextDistrictAliases,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
 }
 
 export async function mergeRepAsync(
   sourceRep: string,
   targetRep: string
 ): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const srcKey = sourceRep.trim().toLowerCase();
-  const cleanTarget = targetRep.trim();
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const srcKey = sourceRep.trim().toLowerCase();
+    const cleanTarget = targetRep.trim();
 
-  const updatedAudits = data.audits.map((a) => {
-    if ((a.repName || "").trim().toLowerCase() === srcKey) {
-      return { ...a, repName: cleanTarget };
+    const updatedAudits = data.audits.map((a) => {
+      if ((a.repName || "").trim().toLowerCase() === srcKey) {
+        return { ...a, repName: cleanTarget };
+      }
+      return a;
+    });
+
+    const updatedStores = data.stores.map((s) => {
+      if ((s.addedByRep || "").trim().toLowerCase() === srcKey) {
+        return { ...s, addedByRep: cleanTarget };
+      }
+      return s;
+    });
+
+    // Persist alias mapping so future audits from the same rep device auto-resolve to the corrected name
+    const nextAliases: Record<string, string> = { ...(data.repAliases || {}) };
+    if (srcKey !== cleanTarget.toLowerCase()) {
+      nextAliases[srcKey] = cleanTarget;
     }
-    return a;
-  });
+    Object.keys(nextAliases).forEach((k) => {
+      if (nextAliases[k].trim().toLowerCase() === srcKey) {
+        nextAliases[k] = cleanTarget;
+      }
+    });
 
-  const updatedStores = data.stores.map((s) => {
-    if ((s.addedByRep || "").trim().toLowerCase() === srcKey) {
-      return { ...s, addedByRep: cleanTarget };
-    }
-    return s;
+    const updated: CentralData = {
+      ...data,
+      stores: updatedStores,
+      audits: updatedAudits,
+      repAliases: nextAliases,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return updated;
   });
-
-  // Persist alias mapping so future audits from the same rep device auto-resolve to the corrected name
-  const nextAliases: Record<string, string> = { ...(data.repAliases || {}) };
-  if (srcKey !== cleanTarget.toLowerCase()) {
-    nextAliases[srcKey] = cleanTarget;
-  }
-  Object.keys(nextAliases).forEach((k) => {
-    if (nextAliases[k].trim().toLowerCase() === srcKey) {
-      nextAliases[k] = cleanTarget;
-    }
-  });
-
-  const updated: CentralData = {
-    ...data,
-    stores: updatedStores,
-    audits: updatedAudits,
-    repAliases: nextAliases,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
 }
 
 export async function deleteCentralStoreAsync(storeId: string): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const filteredStores = data.stores.filter((s) => s.id !== storeId);
-  const updated: CentralData = {
-    ...data,
-    stores: filteredStores,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const filteredStores = data.stores.filter((s) => s.id !== storeId);
+    const updated: CentralData = {
+      ...data,
+      stores: filteredStores,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return updated;
+  });
 }
 
 export async function deleteCentralAuditAsync(auditId: string): Promise<CentralData> {
-  const data = await getCentralDataAsync();
-  const filteredAudits = data.audits.filter((a) => a.id !== auditId);
-  const updated: CentralData = {
-    ...data,
-    audits: filteredAudits,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return updated;
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const filteredAudits = data.audits.filter((a) => a.id !== auditId);
+    const updated: CentralData = {
+      ...data,
+      audits: filteredAudits,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return updated;
+  });
 }
 
 export async function setCentralAdminPinAsync(pin: string): Promise<string> {
-  const data = await getCentralDataAsync();
-  const cleanPin = pin.trim();
-  const updated: CentralData = {
-    ...data,
-    adminPin: cleanPin,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return cleanPin;
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const cleanPin = pin.trim();
+    const updated: CentralData = {
+      ...data,
+      adminPin: cleanPin,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return cleanPin;
+  });
 }
 
 export async function getCentralAdminPinAsync(): Promise<string> {
@@ -498,33 +634,37 @@ export async function getCentralAdminPinAsync(): Promise<string> {
 }
 
 export async function setCentralCategoryPolicyAsync(allowed: boolean): Promise<boolean> {
-  const data = await getCentralDataAsync();
-  const updated: CentralData = {
-    ...data,
-    allowRepAddCategory: Boolean(allowed),
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return Boolean(allowed);
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const updated: CentralData = {
+      ...data,
+      allowRepAddCategory: Boolean(allowed),
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return Boolean(allowed);
+  });
 }
 
 export async function saveCentralAiInsightsAsync(
   insightsData: Record<string, unknown>,
   auditCount: number
 ): Promise<{ data: Record<string, unknown>; generatedAt: string; auditCount: number }> {
-  const current = await getCentralDataAsync();
-  const entry = {
-    data: insightsData,
-    generatedAt: new Date().toISOString(),
-    auditCount,
-  };
-  const updated: CentralData = {
-    ...current,
-    aiInsights: entry,
-    lastUpdated: new Date().toISOString(),
-  };
-  await saveCentralDataAsync(updated);
-  return entry;
+  return withCloudWriteLock(async () => {
+    const current = await getCentralDataAsync(true, true);
+    const entry = {
+      data: insightsData,
+      generatedAt: new Date().toISOString(),
+      auditCount,
+    };
+    const updated: CentralData = {
+      ...current,
+      aiInsights: entry,
+      lastUpdated: new Date().toISOString(),
+    };
+    await saveCentralDataAsync(updated);
+    return entry;
+  });
 }
 
 export async function syncCentralDataAsync(
@@ -543,8 +683,9 @@ export async function syncCentralDataAsync(
   allowRepAddCategory: boolean;
   repAliases: Record<string, string>;
 }> {
-  const current = await getCentralDataAsync();
-  const isRepCategoryAllowed = Boolean(current.allowRepAddCategory);
+  return withCloudWriteLock(async () => {
+    const current = await getCentralDataAsync(true, true);
+    const isRepCategoryAllowed = Boolean(current.allowRepAddCategory);
 
   const repAliases = current.repAliases || {};
   const resolveRepAlias = (name?: string) => {
@@ -718,4 +859,5 @@ export async function syncCentralDataAsync(
     allowRepAddCategory: isRepCategoryAllowed,
     repAliases,
   };
+  });
 }
