@@ -744,6 +744,7 @@ export async function syncWithCentralRepo(
   const localCategories = getCustomCategories();
   const localBrands = getCustomBrands();
 
+  let postError = "";
   try {
     const res = await fetch("/api/sync", {
       method: "POST",
@@ -800,8 +801,14 @@ export async function syncWithCentralRepo(
             : `Synced your territory audits to Central Repository!`,
         };
       }
+      postError = data?.error || "Sync returned unexpected response";
+    } else {
+      const errJson = await res.json().catch(() => null);
+      postError = errJson?.error || `HTTP ${res.status}`;
+      console.warn("POST /api/sync failed:", postError);
     }
-  } catch (err) {
+  } catch (err: any) {
+    postError = err?.message || "Network error";
     console.warn("Server sync unreachable, keeping local audits queued:", err);
   }
 
@@ -836,7 +843,7 @@ export async function syncWithCentralRepo(
           resolvedRepName: !isAdmin ? data.resolvedRepName : undefined,
           message:
             unsyncedLocal.length > 0
-              ? "Loaded central catalog; local audits remain queued for upload."
+              ? `Pending upload (${postError || "retry"}): loaded central catalog.`
               : "Loaded latest central catalog.",
         };
       }

@@ -86,7 +86,10 @@ export function isCloudStorageConfigured(): boolean {
   return getRedisCredentials() !== null;
 }
 
-// Helper: load from Upstash Redis / Vercel KV if configured
+const CHUNK_SIZE = 650_000; // 650KB chars per key to stay safely under Upstash 1MB request/response limit
+const CHUNK_PREFIX = "fieldintel_central_data:chunk:";
+
+// Helper: load from Upstash Redis / Vercel KV if configured (supports transparent chunking)
 async function loadFromUpstash(): Promise<
   { ok: true; data: CentralData | null } | { ok: false; error: string }
 > {
@@ -105,11 +108,37 @@ async function loadFromUpstash(): Promise<
       return { ok: false, error: `Upstash HTTP ${res.status}` };
     }
     const json = await res.json();
-    if (json.result) {
-      const parsed = typeof json.result === "string" ? JSON.parse(json.result) : json.result;
-      return { ok: true, data: parsed };
+    if (!json.result) {
+      return { ok: true, data: null };
     }
-    return { ok: true, data: null };
+
+    const parsed = typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+
+    // Handle chunked storage for payloads > 650KB
+    if (parsed && parsed.__chunked === true && typeof parsed.chunkCount === "number") {
+      const chunkIndices = Array.from({ length: parsed.chunkCount }, (_, i) => i);
+      const chunkStrings = await Promise.all(
+        chunkIndices.map(async (i) => {
+          const cRes = await fetch(`${creds.url}/get/${CHUNK_PREFIX}${i}`, {
+            headers: { Authorization: `Bearer ${creds.token}` },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!cRes.ok) {
+            throw new Error(`Chunk ${i} HTTP ${cRes.status}`);
+          }
+          const cJson = await cRes.json();
+          if (typeof cJson.result !== "string") {
+            throw new Error(`Chunk ${i} missing or invalid`);
+          }
+          return cJson.result;
+        })
+      );
+      const fullData = JSON.parse(chunkStrings.join("")) as CentralData;
+      return { ok: true, data: fullData };
+    }
+
+    return { ok: true, data: parsed };
   } catch (err: any) {
     console.warn("Upstash Redis load failed:", err);
     return { ok: false, error: err?.message || "Upstash Redis load failed" };
@@ -118,7 +147,7 @@ async function loadFromUpstash(): Promise<
   }
 }
 
-// Helper: save to Upstash Redis / Vercel KV if configured
+// Helper: save to Upstash Redis / Vercel KV if configured (auto-chunks >650KB payloads)
 async function saveToUpstash(data: CentralData): Promise<{ ok: boolean; error?: string }> {
   const creds = getRedisCredentials();
   if (!creds) return { ok: false, error: "Cloud storage not configured" };
@@ -126,18 +155,71 @@ async function saveToUpstash(data: CentralData): Promise<{ ok: boolean; error?: 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), UPSTASH_TIMEOUT_MS);
   try {
-    const res = await fetch(`${creds.url}/set/fieldintel_central_data`, {
+    const rawJson = JSON.stringify(data);
+
+    if (rawJson.length <= CHUNK_SIZE) {
+      const res = await fetch(`${creds.url}/set/fieldintel_central_data`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.token}`,
+          "Content-Type": "application/json",
+        },
+        body: rawJson,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return { ok: false, error: `Upstash save HTTP ${res.status}: ${errText}` };
+      }
+      return { ok: true };
+    }
+
+    // Payload > 650KB: split into chunks so every Upstash request stays < 1MB
+    const chunks: string[] = [];
+    for (let offset = 0; offset < rawJson.length; offset += CHUNK_SIZE) {
+      chunks.push(rawJson.slice(offset, offset + CHUNK_SIZE));
+    }
+
+    await Promise.all(
+      chunks.map(async (chunk, i) => {
+        const cRes = await fetch(`${creds.url}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${creds.token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(["SET", `${CHUNK_PREFIX}${i}`, chunk]),
+          signal: controller.signal,
+        });
+        if (!cRes.ok) {
+          const errText = await cRes.text().catch(() => "");
+          throw new Error(`Chunk ${i} save HTTP ${cRes.status}: ${errText}`);
+        }
+        const cJson = await cRes.json().catch(() => ({}));
+        if (cJson?.error) {
+          throw new Error(`Chunk ${i} Redis error: ${cJson.error}`);
+        }
+      })
+    );
+
+    const manifest = {
+      __chunked: true,
+      chunkCount: chunks.length,
+      totalLength: rawJson.length,
+      lastUpdated: data.lastUpdated,
+    };
+    const mRes = await fetch(`${creds.url}/set/fieldintel_central_data`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${creds.token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(data),
+      body: JSON.stringify(manifest),
       signal: controller.signal,
     });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      return { ok: false, error: `Upstash save HTTP ${res.status}: ${errText}` };
+    if (!mRes.ok) {
+      const errText = await mRes.text().catch(() => "");
+      return { ok: false, error: `Upstash manifest HTTP ${mRes.status}: ${errText}` };
     }
     return { ok: true };
   } catch (err: any) {
@@ -178,6 +260,11 @@ async function withCloudWriteLock<T>(fn: () => Promise<T>): Promise<T> {
         const json = await res.json();
         if (json.result === "OK") {
           acquired = true;
+          break;
+        }
+        if (json.error) {
+          console.warn("Upstash lock command error; proceeding without lock:", json.error);
+          lockUnsupported = true;
           break;
         }
       } else if (res.status === 400 || res.status === 404 || res.status === 405) {
