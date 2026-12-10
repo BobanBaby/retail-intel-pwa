@@ -936,8 +936,11 @@ export async function compressImage(file: File): Promise<string> {
   });
 }
 
-// Export audits to CSV for Excel / Google Sheets
+// Export audits to CSV for Excel / Google Sheets (iOS Safari, iOS PWA, Android, Desktop compatible)
 export function exportAuditsToCSV(audits: AuditRecord[]): void {
+  const escapeCsv = (val: string | number | undefined | null) =>
+    `"${String(val ?? "").replace(/"/g, '""')}"`;
+
   const headers = [
     "Audit ID",
     "Category",
@@ -968,39 +971,78 @@ export function exportAuditsToCSV(audits: AuditRecord[]): void {
   const rows = audits.map((a) => {
     const ratePerUnit = a.packSize > 0 ? (a.mrp / a.packSize).toFixed(2) : "0";
     return [
-      `"${a.id}"`,
-      `"${a.category || "General"}"`,
-      `"${a.createdAt}"`,
-      `"${a.repName}"`,
-      `"${a.storeName.replace(/"/g, '""')}"`,
-      `"${a.storeType}"`,
-      `"${a.state || ""}"`,
-      `"${a.district || ""}"`,
-      `"${a.area.replace(/"/g, '""')}"`,
-      `"${a.brand.replace(/"/g, '""')}"`,
-      `"${a.variant.replace(/"/g, '""')}"`,
+      escapeCsv(a.id),
+      escapeCsv(a.category || "General"),
+      escapeCsv(a.createdAt),
+      escapeCsv(a.repName),
+      escapeCsv(a.storeName),
+      escapeCsv(a.storeType),
+      escapeCsv(a.state || ""),
+      escapeCsv(a.district || ""),
+      escapeCsv(a.area),
+      escapeCsv(a.brand),
+      escapeCsv(a.variant),
       a.packSize,
-      `"${a.unit || "ml"}"`,
+      escapeCsv(a.unit || "ml"),
       a.mrp,
       a.retailerCost,
       a.retailerMarginPct.toFixed(1),
       a.customerPrice,
       ratePerUnit,
       a.shelfFacings,
-      `"${a.shelfPosition}"`,
-      `"${a.turnoverSpeed}"`,
-      `"${(a.tags || []).join("; ")}"`,
-      `"${(a.notes || "").replace(/"/g, '""')}"`,
+      escapeCsv(a.shelfPosition),
+      escapeCsv(a.turnoverSpeed),
+      escapeCsv((a.tags || []).join("; ")),
+      escapeCsv(a.notes || ""),
       a.synced ? "YES" : "NO",
     ].join(",");
   });
 
-  const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
-  const encodedUri = encodeURI(csvContent);
-  const link = document.createElement("a");
-  link.setAttribute("href", encodedUri);
-  link.setAttribute("download", `retail_competitor_audit_${new Date().toISOString().slice(0, 10)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  const csvBody = [headers.join(","), ...rows].join("\r\n");
+  const blob = new Blob(["\uFEFF" + csvBody], { type: "text/csv;charset=utf-8;" });
+  const filename = `retail_competitor_audit_${new Date().toISOString().slice(0, 10)}.csv`;
+
+  const triggerBlobDownload = () => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
+  const isIOS =
+    typeof navigator !== "undefined" &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+  if (
+    isIOS &&
+    typeof navigator.share === "function" &&
+    typeof File !== "undefined"
+  ) {
+    try {
+      const file = new File([blob], filename, { type: "text/csv" });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        navigator
+          .share({
+            files: [file],
+            title: "Retail Competitor Audit CSV",
+          })
+          .catch((err) => {
+            if (err?.name !== "AbortError") {
+              triggerBlobDownload();
+            }
+          });
+        return;
+      }
+    } catch {
+      // Fallback to blob download below
+    }
+  }
+
+  triggerBlobDownload();
 }
