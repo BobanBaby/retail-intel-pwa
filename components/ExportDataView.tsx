@@ -32,6 +32,7 @@ export default function ExportDataView({
   const [syncMessage, setSyncMessage] = useState("");
 
   const pendingAudits = audits.filter((a) => !a.synced);
+  const syncedAudits = audits.filter((a) => a.synced);
   const pendingShopCount = new Set(
     pendingAudits.map((a) => a.storeId || a.storeName).filter(Boolean)
   ).size;
@@ -149,13 +150,14 @@ export default function ExportDataView({
             </span>
           </button>
 
-          {pendingAudits.length === 0 && audits.length > 0 && (
+          {syncedAudits.length > 0 && (
             <button
               type="button"
-              onClick={() => exportAuditsToCSV(audits)}
-              className="w-full mt-2 text-[11px] font-semibold text-slate-500 hover:text-slate-800 py-1 transition"
+              onClick={() => exportAuditsToCSV(syncedAudits)}
+              className="w-full mt-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs py-2.5 px-4 rounded-xl border border-slate-200 transition flex items-center justify-center space-x-2"
             >
-              Download backup of all {audits.length} synced audits (.CSV)
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Synced Data .CSV ({syncedAudits.length} Audits)</span>
             </button>
           )}
         </div>
