@@ -1172,3 +1172,196 @@ export async function syncCentralDataAsync(
   };
   });
 }
+
+export async function migratePhotosToR2Async(batchLimit = 10): Promise<{
+  success: boolean;
+  movedCount: number;
+  failedCount: number;
+  remainingInRedis: number;
+  done: boolean;
+  error?: string;
+}> {
+  if (!isR2Configured()) {
+    return {
+      success: false,
+      movedCount: 0,
+      failedCount: 0,
+      remainingInRedis: 0,
+      done: false,
+      error: "Cloudflare R2 is not configured on the server. Add R2 env variables in Vercel and redeploy.",
+    };
+  }
+
+  let movedCount = 0;
+  let failedCount = 0;
+
+  // 1. Check if CentralData still has any legacy inline photoData and offload them to R2
+  await withCloudWriteLock(async () => {
+    const current = await getCentralDataAsync(true, true);
+    const inlineAudits = current.audits.filter((a) => Boolean(a.photoData));
+    if (inlineAudits.length > 0) {
+      const slice = inlineAudits.slice(0, batchLimit);
+      const migratedIds = new Set<string>();
+      await Promise.all(
+        slice.map(async (a) => {
+          if (!a.photoData) return;
+          const ok = await uploadPhotoToR2(a.id, a.photoData);
+          if (ok) {
+            migratedIds.add(a.id);
+            movedCount++;
+          } else {
+            failedCount++;
+          }
+        })
+      );
+      if (migratedIds.size > 0) {
+        const cleanedAudits = current.audits.map((a) =>
+          migratedIds.has(a.id) ? { ...a, hasPhoto: true, photoData: undefined } : a
+        );
+        await saveCentralDataAsync({
+          ...current,
+          audits: cleanedAudits,
+          lastUpdated: new Date().toISOString(),
+        });
+      }
+    }
+  });
+
+  const creds = getRedisCredentials();
+  if (!creds) {
+    return {
+      success: true,
+      movedCount,
+      failedCount,
+      remainingInRedis: 0,
+      done: true,
+    };
+  }
+
+  // 2. Scan Upstash Redis for remaining fieldintel_photo:* keys
+  const keysToMove: string[] = [];
+  let cursor = "0";
+  const remainingSlots = Math.max(1, batchLimit - movedCount);
+
+  do {
+    const res = await fetch(`${creds.url}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${creds.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["SCAN", cursor, "MATCH", `${PHOTO_PREFIX}*`, "COUNT", "200"]),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return {
+        success: false,
+        movedCount,
+        failedCount,
+        remainingInRedis: keysToMove.length,
+        done: false,
+        error: `Redis SCAN failed: HTTP ${res.status}`,
+      };
+    }
+    const json = await res.json();
+    const result = json?.result;
+    if (!Array.isArray(result) || result.length < 2) break;
+    cursor = String(result[0]);
+    const batchKeys = Array.isArray(result[1]) ? (result[1] as string[]) : [];
+    for (const k of batchKeys) {
+      if (keysToMove.length < remainingSlots) {
+        keysToMove.push(k);
+      }
+    }
+  } while (cursor !== "0" && keysToMove.length < remainingSlots);
+
+  // 3. Move each key's photo from Redis -> R2, then DEL from Redis
+  if (keysToMove.length > 0) {
+    await Promise.all(
+      keysToMove.map(async (redisKey) => {
+        const auditId = redisKey.startsWith(PHOTO_PREFIX)
+          ? redisKey.slice(PHOTO_PREFIX.length)
+          : redisKey;
+        try {
+          const getRes = await fetch(
+            `${creds.url}/get/${encodeURIComponent(redisKey)}`,
+            {
+              headers: { Authorization: `Bearer ${creds.token}` },
+              cache: "no-store",
+            }
+          );
+          if (!getRes.ok) {
+            failedCount++;
+            return;
+          }
+          const getJson = await getRes.json();
+          const photoData = getJson?.result;
+          if (typeof photoData !== "string" || !photoData) {
+            // Empty/corrupt key: remove it
+            await fetch(`${creds.url}`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${creds.token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(["DEL", redisKey]),
+            });
+            return;
+          }
+
+          const ok = await uploadPhotoToR2(auditId, photoData);
+          if (ok) {
+            await fetch(`${creds.url}`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${creds.token}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(["DEL", redisKey]),
+            });
+            movedCount++;
+          } else {
+            failedCount++;
+          }
+        } catch {
+          failedCount++;
+        }
+      })
+    );
+  }
+
+  // 4. Quick check whether any fieldintel_photo:* keys remain in Redis
+  let remainingInRedis = 0;
+  try {
+    let checkCursor = "0";
+    do {
+      const cRes = await fetch(`${creds.url}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(["SCAN", checkCursor, "MATCH", `${PHOTO_PREFIX}*`, "COUNT", "200"]),
+        cache: "no-store",
+      });
+      if (!cRes.ok) break;
+      const cJson = await cRes.json();
+      const cResult = cJson?.result;
+      if (!Array.isArray(cResult) || cResult.length < 2) break;
+      checkCursor = String(cResult[0]);
+      if (Array.isArray(cResult[1])) {
+        remainingInRedis += cResult[1].length;
+      }
+    } while (checkCursor !== "0");
+  } catch {
+    // ignore
+  }
+
+  return {
+    success: true,
+    movedCount,
+    failedCount,
+    remainingInRedis,
+    done: remainingInRedis === 0,
+  };
+}

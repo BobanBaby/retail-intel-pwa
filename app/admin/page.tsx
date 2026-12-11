@@ -197,6 +197,9 @@ export default function AdminPage() {
   // On-demand Photo Cache (avoids keeping heavy base64 images in main admin payload)
   const [photoCache, setPhotoCache] = useState<Record<string, string>>({});
   const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
+  // One-time Redis -> Cloudflare R2 Photo Migration State
+  const [isMigratingR2, setIsMigratingR2] = useState<boolean>(false);
+  const [r2MigrationStatus, setR2MigrationStatus] = useState<string | null>(null);
 
   const fetchPhotoOnDemand = async (audit: AuditRecord | null) => {
     if (!audit || audit.photoData || !audit.hasPhoto || photoCache[audit.id]) return;
@@ -523,6 +526,56 @@ export default function AdminPage() {
 
   const handleExportCSV = () => {
     exportAuditsToCSV(audits);
+  };
+
+  const handleMigratePhotosToR2 = async () => {
+    if (isMigratingR2) return;
+    if (
+      !confirm(
+        "Move all existing shelf photos from Redis to Cloudflare R2?\n\nThis frees up Redis storage & bandwidth in batches of 10."
+      )
+    ) {
+      return;
+    }
+
+    setIsMigratingR2(true);
+    let totalMoved = 0;
+    let totalFailed = 0;
+    setR2MigrationStatus("Starting R2 photo migration...");
+
+    try {
+      for (let round = 0; round < 100; round++) {
+        const res = await fetch("/api/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "migrate_photos_to_r2", batchLimit: 10, isAdmin: true }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          setR2MigrationStatus(data?.error || `Migration failed (HTTP ${res.status})`);
+          break;
+        }
+        totalMoved += data.movedCount || 0;
+        totalFailed += data.failedCount || 0;
+
+        if (data.done) {
+          setR2MigrationStatus(
+            totalMoved > 0
+              ? `Done! Moved ${totalMoved} photo(s) to Cloudflare R2${totalFailed > 0 ? ` (${totalFailed} failed)` : ""}.`
+              : "All photos are already in Cloudflare R2 (0 remaining in Redis)."
+          );
+          break;
+        }
+
+        setR2MigrationStatus(
+          `Moving to R2: ${totalMoved} moved, ~${data.remainingInRedis} left in Redis...`
+        );
+      }
+    } catch (err: any) {
+      setR2MigrationStatus(err?.message || "Network error during R2 migration.");
+    } finally {
+      setIsMigratingR2(false);
+    }
   };
 
   const handleResetAllFresh = async () => {
@@ -2110,22 +2163,50 @@ export default function AdminPage() {
                   </button>
                 ))}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhotosOnly(!photosOnly);
-                    setAuditPage(1);
-                  }}
-                  className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition flex items-center space-x-1 ml-auto ${
-                    photosOnly
-                      ? "bg-blue-600 text-white border-blue-600 shadow-xs"
-                      : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                  }`}
-                >
-                  <Camera className="w-3 h-3" />
-                  <span>Photos Only</span>
-                </button>
+                <div className="flex items-center space-x-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={handleMigratePhotosToR2}
+                    disabled={isMigratingR2}
+                    title="One-time move of all existing Redis photos to Cloudflare R2"
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 transition flex items-center space-x-1 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isMigratingR2 ? "animate-spin" : ""}`} />
+                    <span>{isMigratingR2 ? "Moving to R2..." : "Move Photos to R2"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotosOnly(!photosOnly);
+                      setAuditPage(1);
+                    }}
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition flex items-center space-x-1 ${
+                      photosOnly
+                        ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    <Camera className="w-3 h-3" />
+                    <span>Photos Only</span>
+                  </button>
+                </div>
               </div>
+
+              {r2MigrationStatus && (
+                <div className="mb-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center justify-between">
+                  <span>{r2MigrationStatus}</span>
+                  {!isMigratingR2 && (
+                    <button
+                      type="button"
+                      onClick={() => setR2MigrationStatus(null)}
+                      className="text-amber-700 hover:text-amber-950 ml-3 text-[11px] underline"
+                    >
+                      Dismiss
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Filter Bar */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 mb-4">

@@ -14,6 +14,7 @@ import {
   setCentralAdminPinAsync,
   setCentralCategoryPolicyAsync,
   getAuditPhotoAsync,
+  migratePhotosToR2Async,
   isCloudStorageConfigured,
 } from "@/lib/serverStorage";
 
@@ -133,6 +134,15 @@ export async function POST(req: NextRequest) {
     const action = body.action;
 
     // Handle Admin Deletions & Management Actions
+    if (action === "migrate_photos_to_r2") {
+      const batchLimit = typeof body.batchLimit === "number" ? body.batchLimit : 10;
+      const result = await migratePhotosToR2Async(batchLimit);
+      if (!result.success) {
+        return NextResponse.json(result, { status: 400 });
+      }
+      return NextResponse.json(result);
+    }
+
     if (action === "set_admin_pin") {
       const { pin } = body;
       if (!pin || String(pin).trim().length < 4) {
