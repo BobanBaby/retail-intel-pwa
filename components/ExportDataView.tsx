@@ -31,12 +31,19 @@ export default function ExportDataView({
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState("");
 
+  const pendingAudits = audits.filter((a) => !a.synced);
+  const pendingShopCount = new Set(
+    pendingAudits.map((a) => a.storeId || a.storeName).filter(Boolean)
+  ).size;
+
   const handleExportCSV = () => {
-    exportAuditsToCSV(audits);
+    const target = pendingAudits.length > 0 ? pendingAudits : audits;
+    exportAuditsToCSV(target);
   };
 
   const handleCopyJSON = () => {
-    navigator.clipboard.writeText(JSON.stringify(audits, null, 2));
+    const target = pendingAudits.length > 0 ? pendingAudits : audits;
+    navigator.clipboard.writeText(JSON.stringify(target, null, 2));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -44,7 +51,11 @@ export default function ExportDataView({
   const handleCentralSync = async () => {
     setSyncing(true);
     setSyncMessage("Syncing with Central Repository...");
-    const res = await syncWithCentralRepo();
+    const activeRep =
+      typeof window !== "undefined"
+        ? localStorage.getItem("fieldintel_active_rep_v3") || ""
+        : "";
+    const res = await syncWithCentralRepo(activeRep, false);
     setSyncing(false);
     setSyncMessage(res.message);
     onReloadData();
@@ -115,21 +126,38 @@ export default function ExportDataView({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Export to Excel / CSV
+                Export Pending Audits (CSV)
               </h3>
               <p className="text-xs text-slate-500">
-                District, area, sales rep, store, pricing, and margin columns.
+                {pendingAudits.length > 0
+                  ? `${pendingAudits.length} unsynced audit(s) across ${pendingShopCount} shop(s) waiting to sync.`
+                  : "All your audits are already synced with the server."}
               </p>
             </div>
           </div>
 
           <button
             onClick={handleExportCSV}
-            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-3 px-4 rounded-xl shadow-xs transition flex items-center justify-center space-x-2"
+            disabled={pendingAudits.length === 0}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 text-white font-bold text-xs py-3 px-4 rounded-xl shadow-xs transition flex items-center justify-center space-x-2"
           >
             <Download className="w-4 h-4" />
-            <span>Download All Data .CSV ({audits.length} Audits, {stores.length} Shops)</span>
+            <span>
+              {pendingAudits.length > 0
+                ? `Download Pending .CSV (${pendingAudits.length} Audits, ${pendingShopCount} Shops)`
+                : "0 Pending — All Synced with Server"}
+            </span>
           </button>
+
+          {pendingAudits.length === 0 && audits.length > 0 && (
+            <button
+              type="button"
+              onClick={() => exportAuditsToCSV(audits)}
+              className="w-full mt-2 text-[11px] font-semibold text-slate-500 hover:text-slate-800 py-1 transition"
+            >
+              Download backup of all {audits.length} synced audits (.CSV)
+            </button>
+          )}
         </div>
 
         {/* Copy Raw JSON */}
