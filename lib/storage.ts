@@ -436,6 +436,45 @@ export async function mergeRepOnNetwork(
   return { success: true, audits: updatedAudits, stores: updatedStores };
 }
 
+export async function deleteRepOnNetwork(
+  repName: string
+): Promise<{ success: boolean; audits: AuditRecord[]; stores: Store[] }> {
+  const targetKey = repName.trim().toLowerCase();
+  const remainingAudits = getAudits().filter(
+    (a) => (a.repName || "").trim().toLowerCase() !== targetKey
+  );
+  const remainingStoreIds = new Set(remainingAudits.map((a) => a.storeId).filter(Boolean));
+  const remainingStores = getStores().filter((s) => {
+    const addedByTarget = (s.addedByRep || "").trim().toLowerCase() === targetKey;
+    return !addedByTarget || remainingStoreIds.has(s.id);
+  });
+
+  try {
+    const res = await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "delete_rep",
+        repName,
+        isAdmin: true,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.audits) saveAuditsToLocalCache(data.audits);
+      if (data.stores) safeLocalSetItem(STORES_STORAGE_KEY, JSON.stringify(data.stores));
+      return {
+        success: true,
+        audits: data.audits || remainingAudits,
+        stores: data.stores || remainingStores,
+      };
+    }
+  } catch (err) {
+    console.warn("deleteRepOnNetwork failed on server:", err);
+  }
+  return { success: false, audits: getAudits(), stores: getStores() };
+}
+
 // Build merged dynamic product categories combining:
 // 1) Base static PRODUCT_CATEGORIES
 // 2) Custom categories added by any rep

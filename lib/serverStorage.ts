@@ -921,6 +921,66 @@ export async function mergeRepAsync(
   });
 }
 
+export async function deleteRepAsync(repName: string): Promise<CentralData> {
+  return withCloudWriteLock(async () => {
+    const data = await getCentralDataAsync(true, true);
+    const targetKey = repName.trim().toLowerCase();
+
+    const auditsToDelete = data.audits.filter(
+      (a) => (a.repName || "").trim().toLowerCase() === targetKey
+    );
+    const remainingAudits = data.audits.filter(
+      (a) => (a.repName || "").trim().toLowerCase() !== targetKey
+    );
+
+    const remainingStoreIdsWithAudits = new Set(
+      remainingAudits.map((a) => a.storeId).filter(Boolean)
+    );
+
+    // Delete shops added by this rep unless other reps have remaining audits at those shops
+    const remainingStores = data.stores
+      .filter((s) => {
+        const addedByTarget = (s.addedByRep || "").trim().toLowerCase() === targetKey;
+        if (!addedByTarget) return true;
+        return remainingStoreIdsWithAudits.has(s.id);
+      })
+      .map((s) => {
+        if ((s.addedByRep || "").trim().toLowerCase() === targetKey) {
+          return { ...s, addedByRep: "Admin" };
+        }
+        return s;
+      });
+
+    // Clean any repAliases referencing the deleted rep
+    const nextAliases: Record<string, string> = {};
+    Object.entries(data.repAliases || {}).forEach(([k, v]) => {
+      if (k.trim().toLowerCase() !== targetKey && v.trim().toLowerCase() !== targetKey) {
+        nextAliases[k] = v;
+      }
+    });
+
+    const updated: CentralData = {
+      ...data,
+      stores: remainingStores,
+      audits: remainingAudits,
+      repAliases: nextAliases,
+      lastUpdated: new Date().toISOString(),
+    };
+
+    await saveCentralDataAsync(updated);
+
+    // Clean up associated photos from R2/Redis in batches
+    const photoAuditIds = auditsToDelete
+      .filter((a) => a.hasPhoto || a.photoData)
+      .map((a) => a.id);
+    for (let i = 0; i < photoAuditIds.length; i += 10) {
+      await Promise.all(photoAuditIds.slice(i, i + 10).map((id) => deleteAuditPhotoAsync(id)));
+    }
+
+    return updated;
+  });
+}
+
 export async function deleteCentralStoreAsync(storeId: string): Promise<CentralData> {
   return withCloudWriteLock(async () => {
     const data = await getCentralDataAsync(true, true);

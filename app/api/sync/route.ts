@@ -9,6 +9,7 @@ import {
   updateCentralAuditAsync,
   mergeDistrictAsync,
   mergeRepAsync,
+  deleteRepAsync,
   deleteCentralStoreAsync,
   deleteCentralAuditAsync,
   setCentralAdminPinAsync,
@@ -280,6 +281,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         success: true,
         message: `Merged "${sourceRep}" into "${targetRep}" across all audits and shops`,
+        audits: updated.audits,
+        stores: updated.stores,
+        categories: updated.customCategories || [],
+        brands: updated.customBrands || [],
+      });
+    }
+
+    if (action === "delete_rep") {
+      const { repName: targetRepName } = body;
+      if (!targetRepName) {
+        return NextResponse.json(
+          { success: false, error: "repName is required" },
+          { status: 400 }
+        );
+      }
+      const updated = await deleteRepAsync(String(targetRepName));
+      return NextResponse.json({
+        success: true,
+        message: `Deleted sales rep "${targetRepName}" and all associated entries`,
         audits: updated.audits,
         stores: updated.stores,
         categories: updated.customCategories || [],
