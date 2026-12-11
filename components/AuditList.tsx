@@ -256,7 +256,8 @@ export default function AuditList({ audits, onDeleteAudit, onUpdateAudit }: Audi
                     <span className="text-slate-500 font-medium">
                       {new Date(item.createdAt).toLocaleDateString("en-IN", {
                         day: "2-digit",
-                        month: "short",
+                        month: "2-digit",
+                        year: "numeric",
                       })}{", "}
                       {new Date(item.createdAt).toLocaleTimeString("en-IN", {
                         hour: "2-digit",
@@ -376,7 +377,7 @@ export default function AuditList({ audits, onDeleteAudit, onUpdateAudit }: Audi
                   <span className="font-semibold text-slate-800">
                     {new Date(activeDetailAudit.createdAt).toLocaleDateString("en-IN", {
                       day: "2-digit",
-                      month: "short",
+                      month: "2-digit",
                       year: "numeric",
                     })}{", "}
                     {new Date(activeDetailAudit.createdAt).toLocaleTimeString("en-IN", {

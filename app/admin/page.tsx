@@ -1030,7 +1030,7 @@ export default function AdminPage() {
   const handleCopyDailySummary = async () => {
     const todayStr = new Date().toLocaleDateString("en-IN", {
       day: "2-digit",
-      month: "short",
+      month: "2-digit",
       year: "numeric",
     });
     const todayIsoPrefix = new Date().toISOString().slice(0, 10);
@@ -1760,7 +1760,7 @@ export default function AdminPage() {
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
                     {aiInsightsMeta
-                      ? `Saved insights from ${new Date(aiInsightsMeta.generatedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} at ${new Date(aiInsightsMeta.generatedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })} (${aiInsightsMeta.auditCount} audits) — click Refresh only when needed.`
+                      ? `Saved insights from ${new Date(aiInsightsMeta.generatedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" })} at ${new Date(aiInsightsMeta.generatedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })} (${aiInsightsMeta.auditCount} audits) — click Refresh only when needed.`
                       : `Analyzes ${filteredAudits.length > 0 ? filteredAudits.length : audits.length} audit records on demand.`}
                   </p>
                 </div>
@@ -2414,7 +2414,7 @@ export default function AdminPage() {
                             <span className="font-bold text-slate-900 block text-xs">
                               {new Date(a.createdAt).toLocaleDateString("en-IN", {
                                 day: "2-digit",
-                                month: "short",
+                                month: "2-digit",
                                 year: "numeric",
                               })}
                             </span>
@@ -3173,7 +3173,11 @@ export default function AdminPage() {
                               {store.addedByRep}
                             </span>
                             <span className="text-[10px] text-slate-400">
-                              {new Date(store.createdAt).toLocaleDateString()}
+                              {new Date(store.createdAt).toLocaleDateString("en-IN", {
+                                day: "2-digit",
+                                month: "2-digit",
+                                year: "numeric",
+                              })}
                             </span>
                           </td>
                           <td className="py-3 text-right">
@@ -3932,7 +3936,7 @@ export default function AdminPage() {
                 <span>
                   {new Date(viewPhotoAudit.createdAt).toLocaleDateString("en-IN", {
                     day: "2-digit",
-                    month: "short",
+                    month: "2-digit",
                     year: "numeric",
                   })}{" "}
                   at{" "}
@@ -4174,7 +4178,7 @@ export default function AdminPage() {
                   Submitted by <strong className="text-white">{viewAuditDetail.repName}</strong> &bull;{" "}
                   {new Date(viewAuditDetail.createdAt).toLocaleDateString("en-IN", {
                     day: "2-digit",
-                    month: "short",
+                    month: "2-digit",
                     year: "numeric",
                   })}{" "}
                   at{" "}
