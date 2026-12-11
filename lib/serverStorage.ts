@@ -28,6 +28,9 @@ export interface CentralData {
   allowRepAddCategory?: boolean;
   repAliases?: Record<string, string>;
   districtAliases?: Record<string, string>;
+  deletedAuditIds?: string[];
+  deletedStoreIds?: string[];
+  deletedReps?: Record<string, string>;
   aiInsights?: {
     data: Record<string, unknown>;
     generatedAt: string;
@@ -959,11 +962,32 @@ export async function deleteRepAsync(repName: string): Promise<CentralData> {
       }
     });
 
+    // Record tombstones so stale devices/browsers cannot resurrect deleted rep entries
+    const deletedStoreIdsFromRep = data.stores
+      .filter((s) => {
+        const addedByTarget = (s.addedByRep || "").trim().toLowerCase() === targetKey;
+        return addedByTarget && !remainingStoreIdsWithAudits.has(s.id);
+      })
+      .map((s) => s.id);
+    const nextDeletedAuditIds = Array.from(
+      new Set([...(data.deletedAuditIds || []), ...auditsToDelete.map((a) => a.id)])
+    ).slice(-2000);
+    const nextDeletedStoreIds = Array.from(
+      new Set([...(data.deletedStoreIds || []), ...deletedStoreIdsFromRep])
+    ).slice(-2000);
+    const nextDeletedReps: Record<string, string> = {
+      ...(data.deletedReps || {}),
+      [targetKey]: new Date().toISOString(),
+    };
+
     const updated: CentralData = {
       ...data,
       stores: remainingStores,
       audits: remainingAudits,
       repAliases: nextAliases,
+      deletedAuditIds: nextDeletedAuditIds,
+      deletedStoreIds: nextDeletedStoreIds,
+      deletedReps: nextDeletedReps,
       lastUpdated: new Date().toISOString(),
     };
 
@@ -985,9 +1009,13 @@ export async function deleteCentralStoreAsync(storeId: string): Promise<CentralD
   return withCloudWriteLock(async () => {
     const data = await getCentralDataAsync(true, true);
     const filteredStores = data.stores.filter((s) => s.id !== storeId);
+    const nextDeletedStoreIds = Array.from(
+      new Set([...(data.deletedStoreIds || []), storeId])
+    ).slice(-2000);
     const updated: CentralData = {
       ...data,
       stores: filteredStores,
+      deletedStoreIds: nextDeletedStoreIds,
       lastUpdated: new Date().toISOString(),
     };
     await saveCentralDataAsync(updated);
@@ -999,9 +1027,13 @@ export async function deleteCentralAuditAsync(auditId: string): Promise<CentralD
   return withCloudWriteLock(async () => {
     const data = await getCentralDataAsync(true, true);
     const filteredAudits = data.audits.filter((a) => a.id !== auditId);
+    const nextDeletedAuditIds = Array.from(
+      new Set([...(data.deletedAuditIds || []), auditId])
+    ).slice(-2000);
     const updated: CentralData = {
       ...data,
       audits: filteredAudits,
+      deletedAuditIds: nextDeletedAuditIds,
       lastUpdated: new Date().toISOString(),
     };
     await saveCentralDataAsync(updated);
@@ -1096,11 +1128,28 @@ export async function syncCentralDataAsync(
     return districtAliases[key] || normalizeKeralaDistrict(raw) || raw;
   };
 
-  // 1. Merge Stores (preserve Admin-cleaned district/state/addedByRep on existing stores)
+  const deletedAuditSet = new Set(current.deletedAuditIds || []);
+  const deletedStoreSet = new Set(current.deletedStoreIds || []);
+  const deletedReps = current.deletedReps || {};
+  const isAuditBlockedByDeletion = (a: AuditRecord) => {
+    if (deletedAuditSet.has(a.id)) return true;
+    const rawRepKey = (a.repName || "").trim().toLowerCase();
+    const resolvedRepKey = (resolveRepAlias(a.repName) || a.repName || "").trim().toLowerCase();
+    const deletedAt = deletedReps[rawRepKey] || deletedReps[resolvedRepKey];
+    if (deletedAt) {
+      const auditTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const deletedTime = new Date(deletedAt).getTime();
+      if (auditTime <= deletedTime) return true;
+    }
+    return false;
+  };
+
+  // 1. Merge Stores (preserve Admin-cleaned district/state/addedByRep & respect deletedStoreSet)
   const storeMap = new Map<string, Store>();
   current.stores.forEach((s) => storeMap.set(s.id, s));
   let addedStoresCount = 0;
   incomingStores.forEach((s) => {
+    if (deletedStoreSet.has(s.id)) return;
     const existing = storeMap.get(s.id);
     if (!existing) {
       addedStoresCount++;
@@ -1136,6 +1185,7 @@ export async function syncCentralDataAsync(
 
   let addedAuditsCount = 0;
   incomingAudits.forEach((a) => {
+    if (isAuditBlockedByDeletion(a)) return;
     const existing = auditMap.get(a.id);
     const hasPhoto = Boolean(a.hasPhoto || a.photoData || existing?.hasPhoto);
     if (a.photoData && !existing?.hasPhoto) {
@@ -1268,6 +1318,9 @@ export async function syncCentralDataAsync(
     allowRepAddCategory: isRepCategoryAllowed,
     repAliases,
     districtAliases,
+    deletedAuditIds: current.deletedAuditIds || [],
+    deletedStoreIds: current.deletedStoreIds || [],
+    deletedReps,
     aiInsights: current.aiInsights || null,
     lastUpdated: new Date().toISOString(),
   };

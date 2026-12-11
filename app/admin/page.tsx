@@ -282,11 +282,8 @@ export default function AdminPage() {
   const loadAdminData = async () => {
     try {
       setSyncing(true);
-      // 1. Sync any local audits or shops on this device with admin scope
-      await syncWithCentralRepo("", true);
-
-      // 2. Fetch authoritative central repository data for Admin
-      const res = await fetch("/api/sync?isAdmin=true");
+      // Fetch authoritative central repository data for Admin (never push stale admin browser localStorage)
+      const res = await fetch("/api/sync?isAdmin=true", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setAudits(data.audits || []);
@@ -494,8 +491,7 @@ export default function AdminPage() {
   const handleSyncData = async () => {
     setSyncing(true);
     try {
-      await syncWithCentralRepo("", true);
-      const res = await fetch("/api/sync?isAdmin=true");
+      const res = await fetch("/api/sync?isAdmin=true", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setAudits(data.audits || []);
