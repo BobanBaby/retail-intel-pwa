@@ -94,6 +94,7 @@ export function isCloudStorageConfigured(): boolean {
 
 const CHUNK_SIZE = 650_000; // 650KB chars per key to stay safely under Upstash 1MB request/response limit
 const CHUNK_PREFIX = "fieldintel_central_data:chunk:";
+const VERSION_KEY = "fieldintel_central_version";
 const PHOTO_PREFIX = "fieldintel_photo:";
 const PHOTOS_FILE = path.join(process.cwd(), ".central_photos.json");
 const TMP_PHOTOS_FILE = "/tmp/central_photos.json";
@@ -267,6 +268,49 @@ export async function deleteAuditPhotoAsync(auditId: string): Promise<void> {
   if (photos[auditId]) {
     delete photos[auditId];
     saveLocalPhotos(photos);
+  }
+}
+
+async function getUpstashVersionAsync(): Promise<string | null> {
+  const creds = getRedisCredentials();
+  if (!creds) return null;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(`${creds.url}/get/${VERSION_KEY}`, {
+      headers: { Authorization: `Bearer ${creds.token}` },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return typeof json?.result === "string" ? json.result : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function setUpstashVersionAsync(version: string): Promise<void> {
+  const creds = getRedisCredentials();
+  if (!creds || !version) return;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3000);
+  try {
+    await fetch(`${creds.url}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${creds.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["SET", VERSION_KEY, version]),
+      signal: controller.signal,
+    });
+  } catch {
+    // Non-fatal: reads will fall back to full load
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -568,6 +612,15 @@ export async function getCentralDataAsync(
 
   // 1. Try Upstash Redis / Vercel KV if configured
   if (cloudConfigured) {
+    // Lightweight ~50-byte version check: if unchanged, reuse memoryCache without downloading full JSON
+    if (!forceRefresh && memoryCache && memoryCache.lastUpdated) {
+      const remoteVersion = await getUpstashVersionAsync();
+      if (remoteVersion && remoteVersion === memoryCache.lastUpdated) {
+        lastCacheFetchTime = Date.now();
+        return memoryCache;
+      }
+    }
+
     const upstashRes = await loadFromUpstash();
     if (upstashRes.ok && upstashRes.data) {
       memoryCache = upstashRes.data;
@@ -605,6 +658,7 @@ export async function saveCentralDataAsync(data: CentralData): Promise<void> {
     if (!saveRes.ok) {
       throw new Error(`Failed to persist to cloud database (${saveRes.error})`);
     }
+    await setUpstashVersionAsync(data.lastUpdated);
   }
   memoryCache = data;
   lastCacheFetchTime = Date.now();
