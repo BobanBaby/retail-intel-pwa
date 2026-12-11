@@ -1321,6 +1321,7 @@ export default function AdminPage() {
     auditCount: number;
     priority?: number;
     defaultProduct?: string;
+    createdAt?: string;
   }> = [];
 
   mergedCategories.forEach((cat) => {
@@ -1354,43 +1355,68 @@ export default function AdminPage() {
         auditCount: brandAuditCount,
         priority: b.priority,
         defaultProduct: b.defaultProduct,
+        createdAt: customEntry?.createdAt,
       });
     });
   });
 
-  const filteredCatalogBrands = allCatalogBrands.filter((b) => {
-    const matchCategory =
-      catalogCategoryFilter === "All" || b.category === catalogCategoryFilter;
-    const matchSearch =
-      b.brand.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-      b.category.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-      b.variants.some((v) => v.toLowerCase().includes(catalogSearch.toLowerCase()));
-    return matchCategory && matchSearch;
-  });
+  const filteredCatalogBrands = allCatalogBrands
+    .filter((b) => {
+      const matchCategory =
+        catalogCategoryFilter === "All" || b.category === catalogCategoryFilter;
+      const matchSearch =
+        b.brand.toLowerCase().includes(catalogSearch.toLowerCase()) ||
+        b.category.toLowerCase().includes(catalogSearch.toLowerCase()) ||
+        b.variants.some((v) => v.toLowerCase().includes(catalogSearch.toLowerCase()));
+      return matchCategory && matchSearch;
+    })
+    .sort((a, b) => {
+      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return timeB - timeA;
+    });
 
-  const filteredCatalogCategories = mergedCategories.filter((c) => {
-    const matchSearch =
-      c.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-      c.unit.toLowerCase().includes(catalogSearch.toLowerCase());
-    return matchSearch;
-  });
+  const filteredCatalogCategories = mergedCategories
+    .filter((c) => {
+      const matchSearch =
+        c.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
+        c.unit.toLowerCase().includes(catalogSearch.toLowerCase());
+      return matchSearch;
+    })
+    .sort((a, b) => {
+      const customA = customCategories.find(
+        (c) => c.name.trim().toLowerCase() === a.name.trim().toLowerCase() || c.id === a.id
+      );
+      const customB = customCategories.find(
+        (c) => c.name.trim().toLowerCase() === b.name.trim().toLowerCase() || c.id === b.id
+      );
+      const timeA = customA?.createdAt ? new Date(customA.createdAt).getTime() : 0;
+      const timeB = customB?.createdAt ? new Date(customB.createdAt).getTime() : 0;
+      return timeB - timeA;
+    });
 
-  // Filtered Stores for Stores Directory Tab
+  // Filtered Stores for Stores Directory Tab (newest entered first)
   const storeDistrictsList = [
     "All",
     ...Array.from(new Set(stores.map((s) => s.district).filter(Boolean))),
   ];
-  const filteredStores = stores.filter((s) => {
-    const matchDistrict =
-      storeDistrictFilter === "All" || s.district === storeDistrictFilter;
-    const matchSearch =
-      s.name.toLowerCase().includes(storeSearch.toLowerCase()) ||
-      s.area.toLowerCase().includes(storeSearch.toLowerCase()) ||
-      (s.ownerName && s.ownerName.toLowerCase().includes(storeSearch.toLowerCase())) ||
-      (s.phone && s.phone.includes(storeSearch)) ||
-      (s.addedByRep && s.addedByRep.toLowerCase().includes(storeSearch.toLowerCase()));
-    return matchDistrict && matchSearch;
-  });
+  const filteredStores = stores
+    .filter((s) => {
+      const matchDistrict =
+        storeDistrictFilter === "All" || s.district === storeDistrictFilter;
+      const matchSearch =
+        s.name.toLowerCase().includes(storeSearch.toLowerCase()) ||
+        s.area.toLowerCase().includes(storeSearch.toLowerCase()) ||
+        (s.ownerName && s.ownerName.toLowerCase().includes(storeSearch.toLowerCase())) ||
+        (s.phone && s.phone.includes(storeSearch)) ||
+        (s.addedByRep && s.addedByRep.toLowerCase().includes(storeSearch.toLowerCase()));
+      return matchDistrict && matchSearch;
+    })
+    .sort((a, b) => {
+      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return timeB - timeA;
+    });
 
   if (!isLoaded) {
     return (
