@@ -6,6 +6,12 @@ import {
   normalizeKeralaDistrict,
 } from "./types";
 import { INITIAL_AUDITS, INITIAL_STORES } from "./seedData";
+import {
+  isR2Configured,
+  uploadPhotoToR2,
+  getPhotoFromR2,
+  deletePhotoFromR2,
+} from "./r2Storage";
 import fs from "fs";
 import path from "path";
 
@@ -122,6 +128,17 @@ function saveLocalPhotos(photos: Record<string, string>) {
 
 export async function saveAuditPhotoAsync(auditId: string, photoData: string): Promise<void> {
   if (!auditId || !photoData) return;
+
+  // 1. Prefer Cloudflare R2 (zero egress bandwidth, offloads Redis completely)
+  if (isR2Configured()) {
+    const r2Ok = await uploadPhotoToR2(auditId, photoData);
+    if (r2Ok) {
+      return;
+    }
+    console.warn(`R2 upload failed for ${auditId}; falling back to Redis/local`);
+  }
+
+  // 2. Fallback: Upstash Redis
   const creds = getRedisCredentials();
   if (creds) {
     const controller = new AbortController();
@@ -155,6 +172,18 @@ export async function saveAuditPhotoAsync(auditId: string, photoData: string): P
 
 export async function getAuditPhotoAsync(auditId: string): Promise<string | null> {
   if (!auditId) return null;
+
+  const r2Enabled = isR2Configured();
+
+  // 1. Check Cloudflare R2 first
+  if (r2Enabled) {
+    const r2Photo = await getPhotoFromR2(auditId);
+    if (r2Photo) {
+      return r2Photo;
+    }
+  }
+
+  // 2. Fallback: check Upstash Redis (and auto-migrate to R2 + free Redis space)
   const creds = getRedisCredentials();
   if (creds) {
     const controller = new AbortController();
@@ -168,7 +197,22 @@ export async function getAuditPhotoAsync(auditId: string): Promise<string | null
       if (res.ok) {
         const json = await res.json();
         if (typeof json.result === "string" && json.result.length > 0) {
-          return json.result;
+          const redisPhoto = json.result;
+          if (r2Enabled) {
+            const migrated = await uploadPhotoToR2(auditId, redisPhoto);
+            if (migrated) {
+              // Remove from Redis once safely stored in R2
+              fetch(`${creds.url}`, {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${creds.token}`,
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify(["DEL", `${PHOTO_PREFIX}${auditId}`]),
+              }).catch(() => {});
+            }
+          }
+          return redisPhoto;
         }
       }
     } catch (err) {
@@ -184,11 +228,19 @@ export async function getAuditPhotoAsync(auditId: string): Promise<string | null
   // Legacy fallback: check inline photoData if not yet migrated
   const central = await getCentralDataAsync();
   const match = central.audits.find((a) => a.id === auditId);
+  if (match?.photoData && r2Enabled) {
+    await uploadPhotoToR2(auditId, match.photoData);
+  }
   return match?.photoData || null;
 }
 
 export async function deleteAuditPhotoAsync(auditId: string): Promise<void> {
   if (!auditId) return;
+
+  if (isR2Configured()) {
+    await deletePhotoFromR2(auditId);
+  }
+
   const creds = getRedisCredentials();
   if (creds) {
     const controller = new AbortController();
